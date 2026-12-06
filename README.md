@@ -13,7 +13,7 @@
 **Advanced High-Speed Web Panel • Built on Xray-Core**  
 **Powered by Over-Tun v6.0 Gaming Tunnels, Smart Direct, Reseller Portal & Live Subscription Customizer**
 
-[![Release](https://img.shields.io/github/v/release/ibooplay/Over-Panel.svg?style=flat-square&color=e2be5b)](https://github.com/ibooplay/Over-Panel/releases)
+[![Release](https://img.shields.io/github/v/release/ibooplay/Over-Panel.svg?style=flat-square&color=e2be5b)]([https://github.com/ibooplay/Over-Panel/releases](https://github.com/ibooplay/Over-Panel/releases))
 [![Downloads](https://img.shields.io/github/downloads/ibooplay/Over-Panel/total.svg?style=flat-square&color=38bdf8)](https://github.com/ibooplay/Over-Panel/releases)
 [![Stars](https://img.shields.io/github/stars/ibooplay/Over-Panel.svg?style=flat-square&color=34d399)](https://github.com/ibooplay/Over-Panel/stargazers)
 [![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-a78bfa.svg?style=flat-square)](LICENSE)
@@ -34,13 +34,13 @@
 Run the following command as `root` on your server:
 
 ```sh
-bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh))
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
 ```
 
 To update an existing installation while preserving your database, clients, and settings:
 
 ```sh
-bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh))
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
 ```
 
 ---
@@ -95,7 +95,7 @@ case "${ARCH}" in
 esac
 
 wget -O over-panel-linux-${OP_ARCH}.tar.gz \
-  [https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-$](https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-$){OP_ARCH}.tar.gz
+  https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-${OP_ARCH}.tar.gz
 ```
 
 2. Extract the package, set executable permissions, and start the `systemd` service:
@@ -132,7 +132,7 @@ location / {
     proxy_set_header Range $http_range;
     proxy_set_header If-Range $http_if_range;
     proxy_redirect off;
-    proxy_pass [http://127.0.0.1:2053](http://127.0.0.1:2053);
+    proxy_pass http://127.0.0.1:2053;
 }
 ```
 
@@ -149,7 +149,7 @@ location /sub {
     proxy_set_header Range $http_range;
     proxy_set_header If-Range $http_if_range;
     proxy_redirect off;
-    proxy_pass [http://127.0.0.1:2053](http://127.0.0.1:2053);
+    proxy_pass http://127.0.0.1:2053;
 }
 ```
 
