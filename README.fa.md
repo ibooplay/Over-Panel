@@ -38,7 +38,7 @@
 <div dir="ltr">
 
 ```sh
-bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh))
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
 ```
 
 </div>
@@ -48,7 +48,7 @@ bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/inst
 <div dir="ltr">
 
 ```sh
-bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh))
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
 ```
 
 </div>
@@ -111,7 +111,7 @@ case "${ARCH}" in
 esac
 
 wget -O over-panel-linux-${OP_ARCH}.tar.gz \
-  [https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-$](https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-$){OP_ARCH}.tar.gz
+  https://github.com/ibooplay/Over-Panel/releases/latest/download/over-panel-linux-${OP_ARCH}.tar.gz
 ```
 
 </div>
@@ -156,7 +156,7 @@ location / {
     proxy_set_header Range $http_range;
     proxy_set_header If-Range $http_if_range;
     proxy_redirect off;
-    proxy_pass [http://127.0.0.1:2053](http://127.0.0.1:2053);
+    proxy_pass http://127.0.0.1:2053;
 }
 ```
 
@@ -177,7 +177,7 @@ location /sub {
     proxy_set_header Range $http_range;
     proxy_set_header If-Range $http_if_range;
     proxy_redirect off;
-    proxy_pass [http://127.0.0.1:2053](http://127.0.0.1:2053);
+    proxy_pass http://127.0.0.1:2053;
 }
 ```
 
@@ -265,11 +265,11 @@ location /sub {
 ## تاریخچه ستاره‌ها
 
 <div align="center">
-<a href="https://www.star-history.com/#ibooplay/Over-Panel&Date">
+<a href="[https://www.star-history.com/#ibooplay/Over-Panel&Date](https://www.star-history.com/#ibooplay/Over-Panel&Date)">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
-   <img alt="نمودار تاریخچه ستاره‌ها" src="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="[https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date&theme=dark](https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date&theme=dark)" />
+   <source media="(prefers-color-scheme: light)" srcset="[https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date](https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date)" />
+   <img alt="نمودار تاریخچه ستاره‌ها" src="[https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date](https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date)" />
  </picture>
 </a>
 </div>
