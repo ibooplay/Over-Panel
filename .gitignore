@@ -1,0 +1,11 @@
+*.bak
+*.log
+*.db
+*.db-wal
+*.db-shm
+config.json
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.DS_Store
