@@ -4,11 +4,13 @@
 
 <p align="center">
   <picture>
-    <img alt="Over-Panel" src="./media/social-preview.png" width="840">
+    <img alt="Over-Panel" src="./media/logo.png" width="220">
   </picture>
 </p>
 
 <div align="center">
+
+# Over-Panel
 
 **یک پنل وب پیشرفته و سریع • ساخته شده بر روی هسته Xray-Core**  
 **مجهز به تانل گیمینگ Over-Tun v6.0، سیستم Smart Direct، پورتال نمایندگی و شخصی‌سازی زنده ساب**
