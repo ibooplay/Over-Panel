@@ -262,6 +262,20 @@ location /sub {
 
 ---
 
+## تاریخچه ستاره‌ها
+
+<div align="center">
+<a href="https://www.star-history.com/#ibooplay/Over-Panel&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
+   <img alt="نمودار تاریخچه ستاره‌ها" src="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
+ </picture>
+</a>
+</div>
+
+---
+
 ## لایسنس
 
 تمامی حقوق برای **Over-Panel (ibooplay)** محفوظ است (**All Rights Reserved**).  
