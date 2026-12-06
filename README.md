@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/ibooplay/Over-Panel?style=flat-square&color=e2be5b)](https://github.com/ibooplay/Over-Panel/releases)
 [![Downloads](https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&color=38bdf8)](https://github.com/ibooplay/Over-Panel/releases)
 [![Stars](https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&color=34d399)](https://github.com/ibooplay/Over-Panel/stargazers)
-[![License](https://img.shields.io/github/license/ibooplay/Over-Panel?style=flat-square&color=a78bfa)](LICENSE)
+[![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-a78bfa?style=flat-square)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-@it4ebii-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/it4ebii)
 
 [English](README.md) · [فارسی](README.fa.md) · [Changelog](CHANGELOG.md) · [API](API.md)
@@ -23,13 +23,13 @@
 Install on **Ubuntu 20.04 / 22.04 / 24.04** or **Debian 11 / 12** (`amd64` / `arm64`) as `root`:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
+bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh))
 ```
 
 Update an existing installation while keeping your database and clients intact:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
+bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh))
 ```
 
 ---
@@ -73,4 +73,5 @@ If Over-Panel helps your workflow, you can support ongoing development via crypt
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Copyright © 2026 **Over-Panel (ibooplay)**. All Rights Reserved.  
+See the [LICENSE](LICENSE) file for terms of use and restrictions.
