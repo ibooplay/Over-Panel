@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -e
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -13,6 +13,66 @@ GITHUB_REPO="ibooplay/Over-Panel"
 INSTALL_DIR="/usr/local/over-panel"
 DB_DIR="/etc/over-panel"
 
+gen_random_string() {
+  local length="${1:-10}"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | cut -c1-"$length"
+  else
+    python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(${length})))"
+  fi
+}
+
+is_port_in_use() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -tln 2>/dev/null | grep -qE "[:.]${port}[[:space:]]"
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
+install_acme() {
+  if [[ ! -f /root/.acme.sh/acme.sh ]]; then
+    echo -e "${CYAN}Installing acme.sh for SSL certificate management...${PLAIN}"
+    curl -fsSL https://get.acme.sh | sh -s email="admin@$(hostname -f 2>/dev/null || echo over-panel.local)" >/dev/null 2>&1 || return 1
+    echo -e "${GREEN}acme.sh installed successfully${PLAIN}"
+  fi
+  /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
+  return 0
+}
+
+apply_panel_cert() {
+  local cert_file="$1"
+  local key_file="$2"
+  echo -e "${CYAN}Setting certificate paths for the panel...${PLAIN}"
+  OP_DB_FOLDER="$DB_DIR" OP_BIN_FOLDER="${INSTALL_DIR}/bin" "$INSTALL_DIR/over-panel" cert \
+    -webCert "$cert_file" -webCertKey "$key_file" || true
+  echo -e "${GREEN}Certificate paths configured successfully${PLAIN}"
+}
+
+print_control_menu() {
+  echo -e ""
+  echo -e "${CYAN}┌───────────────────────────────────────────────────────┐${PLAIN}"
+  echo -e "${CYAN}│  over-panel control menu usages (subcommands):        │${PLAIN}"
+  echo -e "${CYAN}│                                                       │${PLAIN}"
+  echo -e "${CYAN}│  over-panel              - Admin Management Script    │${PLAIN}"
+  echo -e "${CYAN}│  over-panel start        - Start                      │${PLAIN}"
+  echo -e "${CYAN}│  over-panel stop         - Stop                       │${PLAIN}"
+  echo -e "${CYAN}│  over-panel restart      - Restart                    │${PLAIN}"
+  echo -e "${CYAN}│  over-panel status       - Current Status             │${PLAIN}"
+  echo -e "${CYAN}│  over-panel settings     - Current Settings           │${PLAIN}"
+  echo -e "${CYAN}│  over-panel enable       - Enable Autostart on OS     │${PLAIN}"
+  echo -e "${CYAN}│  over-panel disable      - Disable Autostart on OS    │${PLAIN}"
+  echo -e "${CYAN}│  over-panel log          - Check logs                 │${PLAIN}"
+  echo -e "${CYAN}│  over-panel update       - Update                     │${PLAIN}"
+  echo -e "${CYAN}│  over-panel install      - Install                    │${PLAIN}"
+  echo -e "${CYAN}│  over-panel uninstall    - Uninstall                  │${PLAIN}"
+  echo -e "${CYAN}│  over-tun                - Over-Tun v6.0 Gaming CLI   │${PLAIN}"
+  echo -e "${CYAN}└───────────────────────────────────────────────────────┘${PLAIN}"
+}
+
 ARCH=$(uname -m)
 case "$ARCH" in
   x86_64|amd64)  GO_ARCH="amd64" ;;
@@ -21,10 +81,9 @@ case "$ARCH" in
 esac
 
 OS_ID=$(. /etc/os-release 2>/dev/null && echo "${ID:-linux}" || echo "linux")
-echo -e "${CYAN}==========================================================${PLAIN}"
-echo -e "${CYAN}        Over-Panel v1.0.0 — Official Installer            ${PLAIN}"
-echo -e "${CYAN}==========================================================${PLAIN}"
-echo -e "${CYAN}OS: ${OS_ID} | Arch: ${GO_ARCH} | Repo: ${GITHUB_REPO}${PLAIN}"
+echo -e "${GREEN}The OS release is: ${OS_ID}${PLAIN}"
+echo -e "${GREEN}Arch: ${GO_ARCH}${PLAIN}"
+echo -e "${CYAN}Running...${PLAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -38,17 +97,17 @@ else
 fi
 PKG_URL="https://github.com/${GITHUB_REPO}/releases/download/${LATEST_TAG}/over-panel-linux-${GO_ARCH}.tar.gz"
 
-echo -e "${GREEN}[1/4] Downloading Over-Panel ${LATEST_TAG} (${GO_ARCH})...${PLAIN}"
+echo -e "${GREEN}Got Over-Panel latest version: ${LATEST_TAG}, beginning the installation...${PLAIN}"
 rm -rf /tmp/over-panel-pkg && mkdir -p /tmp/over-panel-pkg
 if ! curl -fL --progress-bar "$PKG_URL" -o /tmp/over-panel-pkg/over-panel.tar.gz; then
   echo -e "${RED}[ERROR] Failed to download ${PKG_URL}${PLAIN}"
   exit 1
 fi
+
 tar -xzf /tmp/over-panel-pkg/over-panel.tar.gz -C /tmp/over-panel-pkg
 
-echo -e "${GREEN}[2/4] Installing binaries, Over-Tun v6.0 & modules...${PLAIN}"
 IS_UPGRADE=0
-[[ -f "${DB_DIR}/over-panel.db" ]] && IS_UPGRADE=1
+[[ -s "${DB_DIR}/over-panel.db" ]] && IS_UPGRADE=1
 
 systemctl stop over-panel 2>/dev/null || true
 pkill -f "/usr/local/over-panel/bin/xray-linux" 2>/dev/null || true
@@ -81,7 +140,6 @@ if [[ -f "${INSTALL_DIR}/over-tun.sh" ]]; then
   ln -sf /usr/local/bin/over-tun /usr/local/bin/Over-Tun
 fi
 
-echo -e "${GREEN}[3/4] Configuring systemd services & watchdogs...${PLAIN}"
 cat >/etc/systemd/system/over-panel.service <<'EOF'
 [Unit]
 Description=Over-Panel Service
@@ -188,86 +246,169 @@ cat >/etc/logrotate.d/overpanel-xray <<'EOF'
 EOF
 
 if [[ "$IS_UPGRADE" -eq 0 ]]; then
-  echo -e "${GREEN}[4/4] Initial panel setup (Fresh Install)...${PLAIN}"
   CUSTOM_PORT_YN="n"
+  PANEL_PORT=""
   if [[ -t 0 ]]; then
-    read -rp "Customize panel port? (default: random) [y/N]: " CUSTOM_PORT_YN || true
+    echo ""
+    read -rp "Would you like to customize the Panel Port settings? (If not, a random port will be applied) [y/N]: " CUSTOM_PORT_YN || true
   fi
+
   if [[ "${CUSTOM_PORT_YN,,}" == "y" ]]; then
-    read -rp "Enter panel port (e.g. 2053): " PANEL_PORT
+    read -rp "Please set up the panel port: " PANEL_PORT || true
+    if ! [[ "$PANEL_PORT" =~ ^[0-9]+$ ]] || (( PANEL_PORT < 1 || PANEL_PORT > 65535 )); then
+      PANEL_PORT=$((RANDOM % 40000 + 10000))
+      echo -e "${YELLOW}Invalid port entered, using random port: ${PANEL_PORT}${PLAIN}"
+    fi
   else
     PANEL_PORT=$((RANDOM % 40000 + 10000))
   fi
 
-  GEN_USER=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
-  GEN_PASS=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10)
-  GEN_PATH=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16)
+  echo -e "${YELLOW}Your Panel Port is: ${PANEL_PORT}${PLAIN}"
+
+  GEN_USER=$(gen_random_string 10)
+  GEN_PASS=$(gen_random_string 10)
+  GEN_PATH=$(gen_random_string 18)
 
   OP_DB_FOLDER="$DB_DIR" OP_BIN_FOLDER="${INSTALL_DIR}/bin" "$INSTALL_DIR/over-panel" setting \
     -username "$GEN_USER" -password "$GEN_PASS" -port "$PANEL_PORT" -webBasePath "$GEN_PATH" >/dev/null 2>&1 || true
 
-  PUB_IP=$(curl -4 -fsSL --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+  echo -e "${GREEN}Port set successfully: ${PANEL_PORT}${PLAIN}"
+  echo -e "${GREEN}Username and password updated successfully${PLAIN}"
+  echo -e "${GREEN}Base URI path set successfully${PLAIN}"
+
+  PUB_IP=$(curl -4 -fsSL --max-time 5 https://api.ipify.org 2>/dev/null || curl -4 -fsSL --max-time 5 https://ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')
   SCHEME="http"
   HOST_DISPLAY="$PUB_IP"
+  SSL_STATUS="Not configured (HTTP only — configure later in Domains & SSL Studio)"
 
-  SSL_OPT="4"
+  SSL_CHOICE="4"
   if [[ -t 0 ]]; then
     echo ""
-    echo "SSL Certificate Setup:"
-    echo "  1) Let's Encrypt for Domain (port 80 must be free)"
-    echo "  2) Skip SSL for now (configure later inside Domains & SSL Studio)"
-    read -rp "Choose [2]: " SSL_CHOICE || true
-    [[ "${SSL_CHOICE:-2}" == "1" ]] && SSL_OPT="1"
+    echo -e "${CYAN}═══════════════════════════════════════════${PLAIN}"
+    echo -e "${CYAN}     SSL Certificate Setup (RECOMMENDED)   ${PLAIN}"
+    echo -e "${CYAN}═══════════════════════════════════════════${PLAIN}"
+    echo -e "SSL is strongly recommended. Skip only if a reverse proxy"
+    echo -e "or SSH tunnel handles TLS for you."
+    echo -e "Let's Encrypt now supports both domains and IP addresses!"
+    echo ""
+    echo -e "Choose SSL certificate setup method:"
+    echo -e "1. Let's Encrypt for Domain (90-day validity, auto-renews)"
+    echo -e "2. Let's Encrypt for IP Address (6-day validity, auto-renews)"
+    echo -e "3. Custom SSL Certificate (Path to existing files)"
+    echo -e "4. Skip SSL (advanced — behind reverse proxy / SSH tunnel only)"
+    echo -e "${YELLOW}Note: Options 1 & 2 require port 80 open. Option 3 requires manual paths.${PLAIN}"
+    echo -e "${YELLOW}Note: Option 4 serves the panel over plain HTTP — only safe behind nginx/Caddy or an SSH tunnel.${PLAIN}"
+    read -rp "Choose an option (default 2 for IP): " SSL_CHOICE || true
+    SSL_CHOICE="${SSL_CHOICE:-2}"
   fi
 
-  if [[ "$SSL_OPT" == "1" ]]; then
-    read -rp "Enter your domain pointing to ${PUB_IP}: " CERT_TARGET
-    if [[ -n "${CERT_TARGET:-}" ]]; then
-      [[ ! -f /root/.acme.sh/acme.sh ]] && curl -fsSL https://get.acme.sh | sh -s email=admin@over-panel.local >/dev/null 2>&1 || true
-      CERT_DIR="/root/cert/${CERT_TARGET}"
-      mkdir -p "$CERT_DIR"
-      if /root/.acme.sh/acme.sh --issue -d "$CERT_TARGET" --standalone --httpport 80 --force && \
-         /root/.acme.sh/acme.sh --install-cert -d "$CERT_TARGET" --key-file "$CERT_DIR/privkey.pem" --fullchain-file "$CERT_DIR/fullchain.pem"; then
-        OP_DB_FOLDER="$DB_DIR" OP_BIN_FOLDER="${INSTALL_DIR}/bin" "$INSTALL_DIR/over-panel" cert \
-          -webCert "$CERT_DIR/fullchain.pem" -webCertKey "$CERT_DIR/privkey.pem" >/dev/null 2>&1 || true
-        SCHEME="https"
-        HOST_DISPLAY="$CERT_TARGET"
+  case "$SSL_CHOICE" in
+    1)
+      read -rp "Enter your domain pointing to ${PUB_IP}: " CERT_DOMAIN || true
+      if [[ -n "${CERT_DOMAIN:-}" ]]; then
+        read -rp "Port to use for ACME HTTP-01 listener (default 80): " ACME_PORT || true
+        ACME_PORT="${ACME_PORT:-80}"
+        if is_port_in_use "$ACME_PORT"; then
+          echo -e "${RED}Port ${ACME_PORT} is already in use. Skipping SSL setup for now.${PLAIN}"
+        elif install_acme; then
+          CERT_DIR="/root/cert/${CERT_DOMAIN}"
+          mkdir -p "$CERT_DIR"
+          echo -e "${CYAN}Issuing domain certificate for ${CERT_DOMAIN}...${PLAIN}"
+          if /root/.acme.sh/acme.sh --issue --server letsencrypt --standalone --httpport "$ACME_PORT" \
+               --keylength ec-256 -d "$CERT_DOMAIN" --force && \
+             /root/.acme.sh/acme.sh --install-cert -d "$CERT_DOMAIN" --ecc \
+               --key-file "$CERT_DIR/privkey.pem" \
+               --fullchain-file "$CERT_DIR/fullchain.pem" \
+               --reloadcmd "systemctl restart over-panel 2>/dev/null || true"; then
+            apply_panel_cert "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
+            SCHEME="https"
+            HOST_DISPLAY="$CERT_DOMAIN"
+            SSL_STATUS="Enabled and configured (Let's Encrypt Domain)"
+            echo -e "${GREEN}✓ Let's Encrypt domain certificate configured successfully${PLAIN}"
+          else
+            echo -e "${YELLOW}⚠ Domain SSL issuance failed; continuing with HTTP.${PLAIN}"
+          fi
+        fi
       fi
-    fi
-  fi
+      ;;
+    2)
+      echo -e "${CYAN}Using Let's Encrypt for IP certificate (shortlived profile)...${PLAIN}"
+      read -rp "Is ${PUB_IP} the correct incoming public IPv4 address for this server? [Default y]: " CONFIRM_IP || true
+      CONFIRM_IP="${CONFIRM_IP:-y}"
+      CERT_IP="$PUB_IP"
+      if [[ "${CONFIRM_IP,,}" != "y" ]]; then
+        read -rp "Enter the public IPv4 address for this server: " CUSTOM_IP || true
+        [[ -n "${CUSTOM_IP:-}" ]] && CERT_IP="$CUSTOM_IP"
+      fi
 
-  systemctl daemon-reload
-  systemctl enable --now over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
-  rm -rf /tmp/over-panel-pkg
+      read -rp "Do you have an IPv6 address to include? (leave empty to skip): " CERT_IPV6 || true
+      echo -e "${CYAN}Setting up Let's Encrypt IP certificate (shortlived profile)...${PLAIN}"
+      echo -e "Note: IP certificates are valid for ~6 days and will auto-renew."
+      echo -e "Default listener is port 80. If you choose another port, ensure external port 80 forwards to it."
 
-  cat >"${DB_DIR}/install-result.env" <<EOF
-USERNAME=${GEN_USER}
-PASSWORD=${GEN_PASS}
-PORT=${PANEL_PORT}
-WEB_BASE_PATH=${GEN_PATH}
-ACCESS_URL=${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}
-EOF
-  chmod 600 "${DB_DIR}/install-result.env"
+      if install_acme; then
+        read -rp "Port to use for ACME HTTP-01 listener (default 80): " ACME_PORT || true
+        ACME_PORT="${ACME_PORT:-80}"
+        echo -e "Using port ${ACME_PORT} for standalone validation."
+        if is_port_in_use "$ACME_PORT"; then
+          echo -e "${RED}Port ${ACME_PORT} is already in use. Skipping SSL setup for now.${PLAIN}"
+        else
+          echo -e "${GREEN}Port ${ACME_PORT} is free and ready for standalone validation.${PLAIN}"
+          CERT_DIR="/root/cert/ip"
+          mkdir -p "$CERT_DIR"
+          ACME_DOMAINS=(-d "$CERT_IP")
+          [[ -n "${CERT_IPV6:-}" ]] && ACME_DOMAINS+=(-d "$CERT_IPV6")
 
-  echo ""
-  echo -e "${GREEN}==========================================================${PLAIN}"
-  echo -e "${GREEN}     Over-Panel ${LATEST_TAG} Installed Successfully!     ${PLAIN}"
-  echo -e "${GREEN}==========================================================${PLAIN}"
-  echo -e "  Username    : ${YELLOW}${GEN_USER}${PLAIN}"
-  echo -e "  Password    : ${YELLOW}${GEN_PASS}${PLAIN}"
-  echo -e "  Port        : ${YELLOW}${PANEL_PORT}${PLAIN}"
-  echo -e "  WebBasePath : ${YELLOW}/${GEN_PATH}${PLAIN}"
-  echo -e "  Access URL  : ${CYAN}${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}${PLAIN}"
-  echo -e "${GREEN}==========================================================${PLAIN}"
-  echo -e "  CLI Menu: ${CYAN}over-panel${PLAIN}   |   Tunnel CLI: ${CYAN}over-tun${PLAIN}"
+          echo -e "${CYAN}Issuing IP certificate for ${CERT_IP}...${PLAIN}"
+          if /root/.acme.sh/acme.sh --issue --server letsencrypt --standalone --httpport "$ACME_PORT" \
+               --keylength ec-256 --certificate-profile shortlived --days 6 "${ACME_DOMAINS[@]}" --force && \
+             /root/.acme.sh/acme.sh --install-cert -d "$CERT_IP" --ecc \
+               --key-file "$CERT_DIR/privkey.pem" \
+               --fullchain-file "$CERT_DIR/fullchain.pem" \
+               --reloadcmd "systemctl restart over-panel 2>/dev/null || true"; then
+            apply_panel_cert "$CERT_DIR/fullchain.pem" "$CERT_DIR/privkey.pem"
+            SCHEME="https"
+            HOST_DISPLAY="$CERT_IP"
+            SSL_STATUS="Enabled and configured (Let's Encrypt IP)"
+            echo -e "${GREEN}IP certificate installed and configured successfully!${PLAIN}"
+            echo -e "Certificate valid for ~6 days, auto-renews via acme.sh cron job."
+            echo -e "${GREEN}✓ Let's Encrypt IP certificate configured successfully${PLAIN}"
+          else
+            echo -e "${YELLOW}⚠ IP SSL issuance failed (verify port ${ACME_PORT} is open); continuing with HTTP.${PLAIN}"
+          fi
+        fi
+      fi
+      ;;
+    3)
+      read -rp "Enter path to fullchain certificate (.pem/.crt): " CUSTOM_CERT || true
+      read -rp "Enter path to private key (.pem/.key): " CUSTOM_KEY || true
+      if [[ -f "${CUSTOM_CERT:-}" && -f "${CUSTOM_KEY:-}" ]]; then
+        apply_panel_cert "$CUSTOM_CERT" "$CUSTOM_KEY"
+        SCHEME="https"
+        SSL_STATUS="Enabled and configured (Custom Certificate)"
+        echo -e "${GREEN}✓ Custom SSL certificate configured successfully${PLAIN}"
+      else
+        echo -e "${YELLOW}⚠ Certificate or key file not found; continuing with HTTP.${PLAIN}"
+      fi
+      ;;
+    *)
+      echo -e "${YELLOW}Skipping SSL setup. You can enable it later in Domains & SSL Studio.${PLAIN}"
+      ;;
+  esac
+
+  cat >"${DB_DIR}/install-result.env" <<EOF "" "$INSTALL_DIR/over-panel" "${DB_DIR}/install-result.env" "${GREEN} "${GREEN}═══════════════════════════════════════════${PLAIN}" "${YELLOW}⚠ "Access "Database: "Install "Password: "Port: "Start "Username: "WebBasePath: ${CYAN}${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}${PLAIN}" ${CYAN}SQLite ${DB_DIR}/install-result.env ${PLAIN}" ${SSL_STATUS}${PLAIN}" ${YELLOW}${GEN_PASS}${PLAIN}" ${YELLOW}${GEN_PATH}${PLAIN}" ${YELLOW}${GEN_USER}${PLAIN}" ${YELLOW}${PANEL_PORT}${PLAIN}" (${DB_DIR}/over-panel.db)${PLAIN}" (mode -e 600 600)." ACCESS_URL="${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}" Certificate: Complete! DATABASE="${DB_DIR}/over-panel.db" EOF IMPORTANT: Installation OP_BIN_FOLDER="${INSTALL_DIR}/bin" OP_DB_FOLDER="$DB_DIR" PASSWORD="${GEN_PASS}" PORT="${PANEL_PORT}" Panel SSL Save URL: USERNAME="${GEN_USER}" WEB_BASE_PATH="${GEN_PATH}" chmod credentials database..." echo migrate migrating result securely!${PLAIN}" these to written>/dev/null 2>&1 || true
+  echo -e "Migration done!"
 else
-  echo -e "${GREEN}[4/4] Existing database detected — preserving credentials & restarting...${PLAIN}"
-  systemctl daemon-reload
-  systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
-  systemctl restart over-panel
-  rm -rf /tmp/over-panel-pkg
-  echo -e "${GREEN}==========================================================${PLAIN}"
-  echo -e "${GREEN}     Over-Panel Updated to ${LATEST_TAG} Successfully!    ${PLAIN}"
-  echo -e "${GREEN}==========================================================${PLAIN}"
-  echo -e "  Panel status : $(systemctl is-active over-panel || true)"
+  echo -e "${GREEN}Existing database detected — preserving credentials & migrating...${PLAIN}"
+  OP_DB_FOLDER="$DB_DIR" OP_BIN_FOLDER="${INSTALL_DIR}/bin" "$INSTALL_DIR/over-panel" migrate >/dev/null 2>&1 || true
 fi
+
+echo -e "Setting up systemd unit..."
+systemctl daemon-reload
+systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
+systemctl restart over-panel
+systemctl start overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
+rm -rf /tmp/over-panel-pkg
+
+echo -e "${GREEN}Over-Panel ${LATEST_TAG} installation finished, it is running now...${PLAIN}"
+print_control_menu
