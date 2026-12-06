@@ -11,7 +11,7 @@
 [![Release](https://img.shields.io/github/v/release/ibooplay/Over-Panel?style=flat-square&color=e2be5b)](https://github.com/ibooplay/Over-Panel/releases)
 [![Downloads](https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&color=38bdf8)](https://github.com/ibooplay/Over-Panel/releases)
 [![Stars](https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&color=34d399)](https://github.com/ibooplay/Over-Panel/stargazers)
-[![License](https://img.shields.io/github/license/ibooplay/Over-Panel?style=flat-square&color=a78bfa)](LICENSE)
+[![License](https://img.shields.io/badge/License-All%20Rights%20Reserved-a78bfa?style=flat-square)](LICENSE)
 [![Telegram](https://img.shields.io/badge/Telegram-@it4ebii-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/it4ebii)
 
 [English](README.md) · [فارسی](README.fa.md) · [Changelog](CHANGELOG.md) · [API](API.md)
@@ -27,7 +27,7 @@
 <div dir="ltr">
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
+bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh))
 ```
 
 </div>
@@ -37,7 +37,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/insta
 <div dir="ltr">
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
+bash <(curl -Ls [https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh](https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh))
 ```
 
 </div>
@@ -83,6 +83,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 
 ## لایسنس
 
-این مخزن تحت مجوز [MIT License](LICENSE) منتشر شده است.
+تمامی حقوق برای **Over-Panel (ibooplay)** محفوظ است (**All Rights Reserved**).  
+برای مطالعه شرایط استفاده و محدودیت‌ها، فایل [LICENSE](LICENSE) را ببینید.
 
 </div>
