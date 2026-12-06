@@ -232,6 +232,20 @@ If you'd like to support ongoing development of **Over-Panel**, you can contribu
 
 ---
 
+## Star History
+
+<div align="center">
+<a href="https://www.star-history.com/#ibooplay/Over-Panel&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ibooplay/Over-Panel&type=Date" />
+ </picture>
+</a>
+</div>
+
+---
+
 ## License
 
 Copyright © 2026 **Over-Panel (ibooplay)**. All Rights Reserved.  
