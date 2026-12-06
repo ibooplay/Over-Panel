@@ -7,7 +7,10 @@ YELLOW='\033[0;33m'
 CYAN='\033[0;36m'
 PLAIN='\033[0m'
 
-[[ $EUID -ne 0 ]] && echo -e "${RED}[ERROR] Please run as root (sudo bash install.sh)${PLAIN}" && exit 1
+if [[ $EUID -ne 0 ]]; then
+  echo -e "${RED}[ERROR] Please run as root (sudo bash install.sh)${PLAIN}"
+  exit 1
+fi
 
 GITHUB_REPO="ibooplay/Over-Panel"
 INSTALL_DIR="/usr/local/over-panel"
@@ -86,7 +89,7 @@ echo -e "${GREEN}Arch: ${GO_ARCH}${PLAIN}"
 echo -e "${CYAN}Running...${PLAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt-get update -qq || true
 apt-get install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client >/dev/null 2>&1 || true
 
 REQ_TAG="${1:-}"
@@ -107,7 +110,9 @@ fi
 tar -xzf /tmp/over-panel-pkg/over-panel.tar.gz -C /tmp/over-panel-pkg
 
 IS_UPGRADE=0
-[[ -s "${DB_DIR}/over-panel.db" ]] && IS_UPGRADE=1
+if [[ -s "${DB_DIR}/over-panel.db" ]]; then
+  IS_UPGRADE=1
+fi
 
 systemctl stop over-panel 2>/dev/null || true
 pkill -f "/usr/local/over-panel/bin/xray-linux" 2>/dev/null || true
@@ -124,7 +129,9 @@ rm -f "${INSTALL_DIR}/x-ui" /usr/bin/x-ui /etc/default/x-ui 2>/dev/null || true
 chmod +x "${INSTALL_DIR}/over-panel" 2>/dev/null || true
 chmod +x "${INSTALL_DIR}/bin/"xray-linux-* 2>/dev/null || true
 for f in over-panel.sh over-tun.sh overtun-orchestrator.py overpanel-reseller.py overpanel-salesbot.py overpanel-iplimit.py overpanel-domains.py overpanel-direct.py universal-db-migrator.py; do
-  [[ -f "${INSTALL_DIR}/${f}" ]] && chmod +x "${INSTALL_DIR}/${f}"
+  if [[ -f "${INSTALL_DIR}/${f}" ]]; then
+    chmod +x "${INSTALL_DIR}/${f}"
+  fi
 done
 
 if [[ -f "${INSTALL_DIR}/over-panel.sh" ]]; then
@@ -338,7 +345,9 @@ if [[ "$IS_UPGRADE" -eq 0 ]]; then
       CERT_IP="$PUB_IP"
       if [[ "${CONFIRM_IP,,}" != "y" ]]; then
         read -rp "Enter the public IPv4 address for this server: " CUSTOM_IP || true
-        [[ -n "${CUSTOM_IP:-}" ]] && CERT_IP="$CUSTOM_IP"
+        if [[ -n "${CUSTOM_IP:-}" ]]; then
+          CERT_IP="$CUSTOM_IP"
+        fi
       fi
 
       read -rp "Do you have an IPv6 address to include? (leave empty to skip): " CERT_IPV6 || true
@@ -357,7 +366,9 @@ if [[ "$IS_UPGRADE" -eq 0 ]]; then
           CERT_DIR="/root/cert/ip"
           mkdir -p "$CERT_DIR"
           ACME_DOMAINS=(-d "$CERT_IP")
-          [[ -n "${CERT_IPV6:-}" ]] && ACME_DOMAINS+=(-d "$CERT_IPV6")
+          if [[ -n "${CERT_IPV6:-}" ]]; then
+            ACME_DOMAINS+=(-d "$CERT_IPV6")
+          fi
 
           echo -e "${CYAN}Issuing IP certificate for ${CERT_IP}...${PLAIN}"
           if /root/.acme.sh/acme.sh --issue --server letsencrypt --standalone --httpport "$ACME_PORT" \
@@ -396,7 +407,32 @@ if [[ "$IS_UPGRADE" -eq 0 ]]; then
       ;;
   esac
 
-  cat >"${DB_DIR}/install-result.env" <<EOF "" "$INSTALL_DIR/over-panel" "${DB_DIR}/install-result.env" "${GREEN} "${GREEN}═══════════════════════════════════════════${PLAIN}" "${YELLOW}⚠ "Access "Database: "Install "Password: "Port: "Start "Username: "WebBasePath: ${CYAN}${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}${PLAIN}" ${CYAN}SQLite ${DB_DIR}/install-result.env ${PLAIN}" ${SSL_STATUS}${PLAIN}" ${YELLOW}${GEN_PASS}${PLAIN}" ${YELLOW}${GEN_PATH}${PLAIN}" ${YELLOW}${GEN_USER}${PLAIN}" ${YELLOW}${PANEL_PORT}${PLAIN}" (${DB_DIR}/over-panel.db)${PLAIN}" (mode -e 600 600)." ACCESS_URL="${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}" Certificate: Complete! DATABASE="${DB_DIR}/over-panel.db" EOF IMPORTANT: Installation OP_BIN_FOLDER="${INSTALL_DIR}/bin" OP_DB_FOLDER="$DB_DIR" PASSWORD="${GEN_PASS}" PORT="${PANEL_PORT}" Panel SSL Save URL: USERNAME="${GEN_USER}" WEB_BASE_PATH="${GEN_PATH}" chmod credentials database..." echo migrate migrating result securely!${PLAIN}" these to written>/dev/null 2>&1 || true
+  cat >"${DB_DIR}/install-result.env" <<EOF
+USERNAME=${GEN_USER}
+PASSWORD=${GEN_PASS}
+PORT=${PANEL_PORT}
+WEB_BASE_PATH=${GEN_PATH}
+DATABASE=${DB_DIR}/over-panel.db
+ACCESS_URL=${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}
+EOF
+  chmod 600 "${DB_DIR}/install-result.env"
+
+  echo ""
+  echo -e "${GREEN}═══════════════════════════════════════════${PLAIN}"
+  echo -e "${GREEN}     Panel Installation Complete!          ${PLAIN}"
+  echo -e "${GREEN}═══════════════════════════════════════════${PLAIN}"
+  echo -e "Username:    ${YELLOW}${GEN_USER}${PLAIN}"
+  echo -e "Password:    ${YELLOW}${GEN_PASS}${PLAIN}"
+  echo -e "Port:        ${YELLOW}${PANEL_PORT}${PLAIN}"
+  echo -e "WebBasePath: ${YELLOW}${GEN_PATH}${PLAIN}"
+  echo -e "Database:    ${CYAN}SQLite (${DB_DIR}/over-panel.db)${PLAIN}"
+  echo -e "Access URL:  ${CYAN}${SCHEME}://${HOST_DISPLAY}:${PANEL_PORT}/${GEN_PATH}${PLAIN}"
+  echo -e "${GREEN}═══════════════════════════════════════════${PLAIN}"
+  echo -e "${YELLOW}⚠ IMPORTANT: Save these credentials securely!${PLAIN}"
+  echo -e "${YELLOW}⚠ SSL Certificate: ${SSL_STATUS}${PLAIN}"
+  echo -e "Install result written to ${DB_DIR}/install-result.env (mode 600)."
+  echo -e "Start migrating database..."
+  OP_DB_FOLDER="$DB_DIR" OP_BIN_FOLDER="${INSTALL_DIR}/bin" "$INSTALL_DIR/over-panel" migrate >/dev/null 2>&1 || true
   echo -e "Migration done!"
 else
   echo -e "${GREEN}Existing database detected — preserving credentials & migrating...${PLAIN}"
