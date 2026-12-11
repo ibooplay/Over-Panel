@@ -1,3 +1,5 @@
+- **All-Games WireGuard & FakeTCP:** Auto-enable --fix-gro, persistent ethtool offload disable, and kernel WireGuard sync.
+
 # Changelog
 
 All notable changes to **Over-Panel** are documented in this file.

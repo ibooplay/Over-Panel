@@ -90,7 +90,7 @@ echo -e "${CYAN}Running...${PLAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq || true
-apt-get install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client >/dev/null 2>&1 || true
+apt-get install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client ethtool >/dev/null 2>&1 || true
 
 REQ_TAG="${1:-}"
 if [[ -n "$REQ_TAG" ]]; then
