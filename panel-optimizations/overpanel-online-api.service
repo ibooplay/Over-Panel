@@ -1,0 +1,11 @@
+[Unit]
+Description=Over-Panel Dynamic Port Proxy & Per-Inbound/Client Online Status
+After=network.target nginx.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/overpanel-online-api.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
