@@ -1038,3 +1038,47 @@
   setInterval(attachObserver, 2500);
 })();
 /* OV_SIDEBAR_SYNC_END */
+
+/* OV_VERSION_V120_START */
+(function () {
+  const TARGET_VER = "v1.2.0";
+  const EXACT_RE = /^v?1\.0\.0$/i;
+  const BRAND_RE = /(Over-Panel\s*)v?1\.0\.0/gi;
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "PRE", "NOSCRIPT"]);
+
+  function updatePanelVersion(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || SKIP_TAGS.has(parent.tagName)) continue;
+      const val = node.nodeValue;
+      if (!val || val.indexOf("1.0.0") === -1) continue;
+
+      const trimmed = val.trim();
+      if (EXACT_RE.test(trimmed)) {
+        node.nodeValue = val.replace(trimmed, TARGET_VER);
+      } else if (BRAND_RE.test(val)) {
+        BRAND_RE.lastIndex = 0;
+        node.nodeValue = val.replace(BRAND_RE, "$1" + TARGET_VER);
+      } else if (parent.closest(".sider-version, .op-login-mini-foot, .op-sider-meta, .op-sider-tagline")) {
+        node.nodeValue = val.replace(/v?1\.0\.0/gi, TARGET_VER);
+      }
+    }
+  }
+
+  let verRaf = 0;
+  const scheduleVerSync = () => {
+    if (verRaf) return;
+    verRaf = requestAnimationFrame(() => {
+      verRaf = 0;
+      updatePanelVersion(document.body);
+    });
+  };
+
+  if (document.body) updatePanelVersion(document.body);
+  const vmo = new MutationObserver(scheduleVerSync);
+  vmo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+})();
+/* OV_VERSION_V120_END */

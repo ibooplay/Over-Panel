@@ -399,7 +399,7 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 300s;
 {ssl_proxy}
         sub_filter_once on;
-        sub_filter '</body>' '<script src="/__ov_badge.js?v=26"></script></body>';
+        sub_filter '</body>' '<script src="/__ov_badge.js?v=27"></script></body>';
     }}
 }}
 """
