@@ -443,6 +443,12 @@ echo -e "Setting up systemd unit..."
 systemctl daemon-reload
 systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 systemctl restart over-panel
+# Over-Panel v1.3.0 post-install optimization hook
+if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
+  sed -i 's/__ov_badge\.js?v=[0-9]\+/__ov_badge.js?v=28/g' /usr/local/bin/overpanel-online-api.py 2>/dev/null || true
+  systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
+fi
+echo "${LATEST_TAG}" > "${INSTALL_DIR}/VERSION" 2>/dev/null || true
 systemctl start overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 rm -rf /tmp/over-panel-pkg
 

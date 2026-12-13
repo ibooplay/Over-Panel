@@ -1041,9 +1041,9 @@
 
 /* OV_VERSION_V120_START */
 (function () {
-  const TARGET_VER = "v1.2.0";
-  const EXACT_RE = /^v?1\.0\.0$/i;
-  const BRAND_RE = /(Over-Panel\s*)v?1\.0\.0/gi;
+  const TARGET_VER = "v1.3.0";
+  const EXACT_RE = /^v?1\.[02]\.0$/i;
+  const BRAND_RE = /(Over-Panel\s*)v?1\.[02]\.0/gi;
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "PRE", "NOSCRIPT"]);
 
   function updatePanelVersion(root) {
@@ -1063,7 +1063,7 @@
         BRAND_RE.lastIndex = 0;
         node.nodeValue = val.replace(BRAND_RE, "$1" + TARGET_VER);
       } else if (parent.closest(".sider-version, .op-login-mini-foot, .op-sider-meta, .op-sider-tagline")) {
-        node.nodeValue = val.replace(/v?1\.0\.0/gi, TARGET_VER);
+        node.nodeValue = val.replace(/v?1\.[02]\.0/gi, TARGET_VER);
       }
     }
   }
