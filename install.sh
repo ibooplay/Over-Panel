@@ -456,11 +456,14 @@ systemctl daemon-reload
 systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 systemctl restart over-panel
 # Over-Panel v1.3.0 post-install optimization hook
-if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
-  sed -i 's/__ov_badge\.js?v=[0-9]\+/__ov_badge.js?v=28/g' /usr/local/bin/overpanel-online-api.py 2>/dev/null || true
-  systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
-fi
 echo "${LATEST_TAG}" > "${INSTALL_DIR}/VERSION" 2>/dev/null || true
+if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
+  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${LATEST_TAG}/g" /usr/local/bin/overpanel-online-api.py 2>/dev/null || true
+  sed -i 's/public, max-age=31536000, immutable/no-cache, must-revalidate/g' /usr/local/bin/overpanel-online-api.py /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${LATEST_TAG}/g" /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+fi
 systemctl start overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 rm -rf /tmp/over-panel-pkg
 

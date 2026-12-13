@@ -354,7 +354,7 @@ def build_nginx_conf(cfg, wg_sids):
     location = /__ov_badge.js {{
         alias {JS_PATH};
         default_type application/javascript;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Cache-Control "no-cache, must-revalidate" always;
     }}
 
 {wg_loc_blocks if same_port else ""}    gzip on;
