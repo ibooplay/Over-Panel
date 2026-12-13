@@ -256,8 +256,18 @@ update_menu() {
 }
 
 legacy_version() {
-    echo -e "${yellow}Available releases (latest 8):${plain}"
-    curl -fsSL "https://api.github.com/repos/ibooplay/Over-Panel/releases?per_page=8" 2>/dev/null | grep -Po '"tag_name": *"\K[^"]+' || echo "  (e.g. v1.3.0, v1.2.0, v1.0.0)"
+    echo -e "${yellow}Available downloadable releases:${plain}"
+    curl -fsSL "https://api.github.com/repos/ibooplay/Over-Panel/releases?per_page=15" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    for r in json.load(sys.stdin):
+        names = [a.get("name","") for a in r.get("assets",[])]
+        has_pkg = any(n.startswith("over-panel-linux-") and n.endswith(".tar.gz") for n in names)
+        mark = "OK" if has_pkg else "NO PACKAGE"
+        print(f"  - {r.get(\"tag_name\",\"\")} ({mark})")
+except Exception:
+    print("  (e.g. v1.3.0, v1.2.0)")
+' 2>/dev/null || echo "  (e.g. v1.3.0, v1.2.0)"
     echo -n "Enter the panel version (like 1.2.0 or v1.2.0): "
     read -r tag_version
 
@@ -271,7 +281,7 @@ legacy_version() {
 
     local _leg_tmp
     _leg_tmp="$(mktemp /tmp/overpanel-legacy.XXXXXX.sh)"
-    echo -e "${yellow}Switching panel to ${tag_version}...${plain}"
+    echo -e "${yellow}Clean-switching panel to ${tag_version}...${plain}"
     if ! curl -fsSL "https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh?t=$(date +%s)" -o "$_leg_tmp" || [[ ! -s "$_leg_tmp" ]]; then
         rm -f "$_leg_tmp"
         LOGE "Failed to download install.sh from GitHub."
@@ -282,9 +292,9 @@ legacy_version() {
     local _rc=$?
     rm -f "$_leg_tmp"
     if [[ $_rc -eq 0 ]]; then
-        LOGI "Panel switched to ${tag_version}. Active binary: $(${xui_folder}/over-panel -v 2>/dev/null || echo unknown)"
+        LOGI "Clean-switched to ${tag_version}. Active binary: $(${xui_folder}/over-panel -v 2>/dev/null || echo unknown)"
     else
-        LOGE "Failed to switch panel to ${tag_version} (exit code: $_rc)."
+        LOGE "Failed to switch to ${tag_version} (exit code: $_rc). Check if this tag has a release package on GitHub."
     fi
     before_show_menu
 }

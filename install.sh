@@ -129,13 +129,33 @@ if [[ "$IS_UPGRADE" -eq 1 ]] && command -v sqlite3 >/dev/null 2>&1; then
   sqlite3 "${DB_DIR}/over-panel.db" "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;" >/dev/null 2>&1 || true
 fi
 
-mkdir -p "$INSTALL_DIR" "$DB_DIR"
-pkill -9 -x over-panel 2>/dev/null || true
-rm -f "${INSTALL_DIR}/over-panel" 2>/dev/null || true
-cp -rf /tmp/over-panel-pkg/over-panel/* "$INSTALL_DIR/"
-if curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPO}/main/over-panel.sh?t=$(date +%s)" -o /tmp/over-panel-pkg/over-panel.sh.latest 2>/dev/null && bash -n /tmp/over-panel-pkg/over-panel.sh.latest 2>/dev/null; then
-  cp -f /tmp/over-panel-pkg/over-panel.sh.latest "${INSTALL_DIR}/over-panel.sh"
+PKG_SRC="/tmp/over-panel-pkg/over-panel"
+if [[ ! -d "$PKG_SRC" ]]; then
+  FOUND_BIN=$(find /tmp/over-panel-pkg -maxdepth 3 -type f \( -name "over-panel" -o -name "x-ui" \) | head -n 1 || true)
+  if [[ -n "$FOUND_BIN" ]]; then
+    PKG_SRC="$(dirname "$FOUND_BIN")"
+  else
+    echo -e "${RED}[ERROR] Release ${LATEST_TAG} package has unexpected directory structure.${PLAIN}"
+    exit 1
+  fi
 fi
+
+pkill -9 -x over-panel 2>/dev/null || true
+rm -rf "${INSTALL_DIR}.old"
+if [[ -d "$INSTALL_DIR" ]]; then
+  mv "$INSTALL_DIR" "${INSTALL_DIR}.old"
+fi
+mkdir -p "$INSTALL_DIR" "$DB_DIR"
+cp -a "${PKG_SRC}/." "$INSTALL_DIR/"
+
+# Preserve geoip/geosite only if an older release omitted them
+for gf in geoip.dat geosite.dat; do
+  if [[ ! -f "${INSTALL_DIR}/bin/${gf}" && -f "${INSTALL_DIR}.old/bin/${gf}" ]]; then
+    mkdir -p "${INSTALL_DIR}/bin"
+    cp -a "${INSTALL_DIR}.old/bin/${gf}" "${INSTALL_DIR}/bin/${gf}"
+  fi
+done
+rm -rf "${INSTALL_DIR}.old"
 rm -f "${INSTALL_DIR}/x-ui" /usr/bin/x-ui /etc/default/x-ui 2>/dev/null || true
 
 chmod +x "${INSTALL_DIR}/over-panel" 2>/dev/null || true
@@ -148,6 +168,11 @@ done
 
 if [[ -f "${INSTALL_DIR}/over-panel.sh" ]]; then
   cp -f "${INSTALL_DIR}/over-panel.sh" /usr/bin/over-panel
+  chmod +x /usr/bin/over-panel
+  ln -sf /usr/bin/over-panel /usr/bin/overpanel
+fi
+if curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPO}/main/over-panel.sh?t=$(date +%s)" -o /tmp/over-panel-pkg/over-panel.sh.cli 2>/dev/null && bash -n /tmp/over-panel-pkg/over-panel.sh.cli 2>/dev/null; then
+  cp -f /tmp/over-panel-pkg/over-panel.sh.cli /usr/bin/over-panel
   chmod +x /usr/bin/over-panel
   ln -sf /usr/bin/over-panel /usr/bin/overpanel
 fi
@@ -457,10 +482,14 @@ systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.time
 systemctl restart over-panel
 # Over-Panel v1.3.0 post-install optimization hook
 echo "${LATEST_TAG}" > "${INSTALL_DIR}/VERSION" 2>/dev/null || true
+if [[ ! -f "${INSTALL_DIR}/ov_online_badge.js" ]]; then
+  printf '/* ov_online_badge disabled in %s */\n' "${LATEST_TAG}" > "${INSTALL_DIR}/ov_online_badge.js"
+fi
+CACHE_VER="${LATEST_TAG}-$(date +%s)"
 if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
-  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${LATEST_TAG}/g" /usr/local/bin/overpanel-online-api.py 2>/dev/null || true
+  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${CACHE_VER}/g" /usr/local/bin/overpanel-online-api.py 2>/dev/null || true
   sed -i 's/public, max-age=31536000, immutable/no-cache, must-revalidate/g' /usr/local/bin/overpanel-online-api.py /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
-  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${LATEST_TAG}/g" /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${CACHE_VER}/g" /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
   systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
   nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
 fi
