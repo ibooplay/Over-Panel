@@ -141,7 +141,7 @@ install() {
 }
 
 update() {
-    confirm "This function will update all over-panel components to the latest version, and the data will not be lost. Do you want to continue?" "y"
+    confirm "This function will forcibly reinstall the latest version, and the data will not be lost. Do you want to continue?" "n"
     if [[ $? != 0 ]]; then
         LOGE "Cancelled"
         if [[ $# == 0 ]]; then
@@ -149,11 +149,23 @@ update() {
         fi
         return 0
     fi
-    bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
-    if [[ $? == 0 ]]; then
-        LOGI "Update is complete, Panel has automatically restarted "
+    local _upd_tmp
+    _upd_tmp="$(mktemp /tmp/overpanel-update.XXXXXX.sh)"
+    if ! curl -fsSL "https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh?t=$(date +%s)" -o "$_upd_tmp" || [[ ! -s "$_upd_tmp" ]]; then
+        rm -f "$_upd_tmp"
+        LOGE "Failed to download update.sh from GitHub."
         before_show_menu
+        return 1
     fi
+    bash "$_upd_tmp"
+    local _rc=$?
+    rm -f "$_upd_tmp"
+    if [[ $_rc -eq 0 ]]; then
+        LOGI "Update is complete. Active binary: $(${xui_folder}/over-panel -v 2>/dev/null || echo unknown)"
+    else
+        LOGE "Update failed (exit code: $_rc)."
+    fi
+    before_show_menu
 }
 
 update_dev() {
@@ -244,18 +256,37 @@ update_menu() {
 }
 
 legacy_version() {
-    echo -n "Enter the panel version (like 2.4.0):"
+    echo -e "${yellow}Available releases (latest 8):${plain}"
+    curl -fsSL "https://api.github.com/repos/ibooplay/Over-Panel/releases?per_page=8" 2>/dev/null | grep -Po '"tag_name": *"\K[^"]+' || echo "  (e.g. v1.3.0, v1.2.0, v1.0.0)"
+    echo -n "Enter the panel version (like 1.2.0 or v1.2.0): "
     read -r tag_version
 
-    if [ -z "$tag_version" ]; then
-        echo "Panel version cannot be empty. Exiting."
-        exit 1
+    tag_version=$(echo "$tag_version" | tr -d '[:space:]')
+    if [[ -z "$tag_version" ]]; then
+        LOGE "Panel version cannot be empty."
+        before_show_menu
+        return 1
     fi
-    # Use the entered panel version in the download link
-    install_command="bash <(curl -Ls "https://raw.githubusercontent.com/ibooplay/Over-Panel/v$tag_version/install.sh") v$tag_version"
+    tag_version="v${tag_version#v}"
 
-    echo "Downloading and installing panel version $tag_version..."
-    eval $install_command
+    local _leg_tmp
+    _leg_tmp="$(mktemp /tmp/overpanel-legacy.XXXXXX.sh)"
+    echo -e "${yellow}Switching panel to ${tag_version}...${plain}"
+    if ! curl -fsSL "https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh?t=$(date +%s)" -o "$_leg_tmp" || [[ ! -s "$_leg_tmp" ]]; then
+        rm -f "$_leg_tmp"
+        LOGE "Failed to download install.sh from GitHub."
+        before_show_menu
+        return 1
+    fi
+    bash "$_leg_tmp" "$tag_version"
+    local _rc=$?
+    rm -f "$_leg_tmp"
+    if [[ $_rc -eq 0 ]]; then
+        LOGI "Panel switched to ${tag_version}. Active binary: $(${xui_folder}/over-panel -v 2>/dev/null || echo unknown)"
+    else
+        LOGE "Failed to switch panel to ${tag_version} (exit code: $_rc)."
+    fi
+    before_show_menu
 }
 
 # Function to handle the deletion of the script file

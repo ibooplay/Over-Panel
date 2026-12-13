@@ -94,9 +94,16 @@ apt-get install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tz
 
 REQ_TAG="${1:-}"
 if [[ -n "$REQ_TAG" ]]; then
-  LATEST_TAG="$REQ_TAG"
+  LATEST_TAG="v${REQ_TAG#v}"
 else
-  LATEST_TAG=$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" | grep -Po '"tag_name": *"\K[^"]+' || echo "v1.0.0")
+  LATEST_TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest" | awk -F'/tag/' '{print $2}' | tr -d '[:space:]')
+  if [[ -z "$LATEST_TAG" ]]; then
+    LATEST_TAG=$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" | grep -Po '"tag_name": *"\K[^"]+' || true)
+  fi
+  if [[ -z "$LATEST_TAG" ]]; then
+    echo -e "${RED}[ERROR] Could not resolve latest release tag from GitHub.${PLAIN}"
+    exit 1
+  fi
 fi
 PKG_URL="https://github.com/${GITHUB_REPO}/releases/download/${LATEST_TAG}/over-panel-linux-${GO_ARCH}.tar.gz"
 
@@ -123,7 +130,12 @@ if [[ "$IS_UPGRADE" -eq 1 ]] && command -v sqlite3 >/dev/null 2>&1; then
 fi
 
 mkdir -p "$INSTALL_DIR" "$DB_DIR"
+pkill -9 -x over-panel 2>/dev/null || true
+rm -f "${INSTALL_DIR}/over-panel" 2>/dev/null || true
 cp -rf /tmp/over-panel-pkg/over-panel/* "$INSTALL_DIR/"
+if curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPO}/main/over-panel.sh?t=$(date +%s)" -o /tmp/over-panel-pkg/over-panel.sh.latest 2>/dev/null && bash -n /tmp/over-panel-pkg/over-panel.sh.latest 2>/dev/null; then
+  cp -f /tmp/over-panel-pkg/over-panel.sh.latest "${INSTALL_DIR}/over-panel.sh"
+fi
 rm -f "${INSTALL_DIR}/x-ui" /usr/bin/x-ui /etc/default/x-ui 2>/dev/null || true
 
 chmod +x "${INSTALL_DIR}/over-panel" 2>/dev/null || true

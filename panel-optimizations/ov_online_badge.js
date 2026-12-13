@@ -1041,7 +1041,7 @@
 
 /* OV_VERSION_V120_START */
 (function () {
-  const TARGET_VER = "v1.3.0";
+  const TARGET_VER = "";
   const EXACT_RE = /^v?1\.[02]\.0$/i;
   const BRAND_RE = /(Over-Panel\s*)v?1\.[02]\.0/gi;
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "PRE", "NOSCRIPT"]);
