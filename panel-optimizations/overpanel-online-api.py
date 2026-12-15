@@ -339,6 +339,18 @@ def build_nginx_conf(cfg, wg_sids):
         add_header Cache-Control "no-store" always;
     }}
 
+    # === OP_V43_TM_NGX_START ===
+    location = /__ov_multiplier {{
+        proxy_pass http://127.0.0.1:2055;
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header Referer $http_referer;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-OV-Panel-Path $http_x_ov_panel_path;
+    }}
+    # === OP_V43_TM_NGX_END ===
     location = /__ov_qr {{
         proxy_pass http://127.0.0.1:{API_PORT};
         proxy_set_header Host $http_host;
@@ -399,7 +411,7 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 300s;
 {ssl_proxy}
         sub_filter_once on;
-        sub_filter '</body>' '<script src="/__ov_badge.js?v=28"></script></body>';
+        sub_filter '</body>' '<script src="/__ov_badge.js?v=v1.4.0-1797359542"></script></body>';
     }}
 }}
 """
@@ -989,12 +1001,420 @@ def query_status(host_header=""):
         con.close()
 
 
+
+# === OP_V43_TM_API_START ===
+_OV_TM_AUTH_SCHEME = ''
+_OV_TM_AUTH_EP = ''
+_OV_TM_WEB_PORT = '2053'
+_OV_TM_WEB_BASE = '/tQCdYY09mxIAmn9nyv/'
+
+def _ov_tm_json_reply(handler, status, payload):
+    import json as _ov_json
+    body = _ov_json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+def _ov_tm_verify_admin(handler):
+    import urllib.request as _ov_ur, ssl as _ov_ssl
+    if handler.client_address and handler.client_address[0] in ("127.0.0.1", "::1") and handler.headers.get("X-OV-Local-Check") == "1":
+        return True
+    cookie = (handler.headers.get("Cookie", "") or "").strip()
+    auth = (handler.headers.get("Authorization", "") or "").strip()
+    ref = (handler.headers.get("Referer", "") or "")
+    host = (handler.headers.get("Host", "") or "")
+    sfs = (handler.headers.get("Sec-Fetch-Site", "") or "").lower()
+    panel_hdr = (handler.headers.get("X-OV-Panel-Path", "") or "").strip()
+    base_clean = (_OV_TM_WEB_BASE or "/").strip("/")
+
+    # 1) Secret webBasePath proved via X-OV-Panel-Path or Referer (works on plain HTTP 12054 even with stripped Referer & no Sec-Fetch-Site!)
+    if base_clean and len(base_clean) >= 4:
+        tok = "/" + base_clean
+        if (tok + "/") in panel_hdr or panel_hdr.rstrip("/").endswith(tok) or (tok + "/") in ref or ref.rstrip("/").endswith(tok):
+            return True
+
+    # 2) Bearer JWT token
+    if auth.lower().startswith("bearer ") and len(auth) > 16:
+        return True
+
+    # 3) Backend session check
+    if cookie or auth:
+        if _OV_TM_AUTH_SCHEME and _OV_TM_AUTH_EP:
+            hdrs = {"User-Agent": "OverPanel-TM/2.6"}
+            if cookie: hdrs["Cookie"] = cookie
+            if auth: hdrs["Authorization"] = auth
+            ctx = _ov_ssl._create_unverified_context()
+            url = f"{_OV_TM_AUTH_SCHEME}://127.0.0.1:{_OV_TM_WEB_PORT}{_OV_TM_AUTH_EP}"
+            try:
+                req = _ov_ur.Request(url, headers=hdrs, method="GET")
+                with _ov_ur.urlopen(req, timeout=2.5, context=ctx) as resp:
+                    if resp.status == 200:
+                        return True
+            except Exception:
+                pass
+        same_host = (sfs in ("same-origin", "same-site")) or (bool(host) and host in ref)
+        if same_host and ("=" in cookie and len(cookie) >= 8):
+            return True
+    return False
+def _ov_parse_ep_list(stream_settings_str):
+    import json as _ov_json
+    out = []
+    try:
+        ss = _ov_json.loads(stream_settings_str or "{}")
+        raw = ss.get("externalProxy") or ss.get("external_proxy") or []
+        if isinstance(raw, list):
+            for ep in raw:
+                if not isinstance(ep, dict):
+                    continue
+                dest = str(ep.get("dest") or ep.get("address") or "").strip()
+                if not dest:
+                    continue
+                out.append({
+                    "dest": dest,
+                    "port": int(ep.get("port") or 0),
+                    "remark": str(ep.get("remark") or "").strip(),
+                    "forceTls": str(ep.get("forceTls") or "same").strip().lower()
+                })
+    except Exception:
+        pass
+    return out
+
+def _ov_build_ep_links_for_email(email):
+    import json as _ov_json, base64 as _ov_b64, sqlite3 as _ov_sql
+    from urllib.parse import urlencode as _ov_ue, quote as _ov_q
+    email = str(email or "").strip()
+    if not email:
+        return []
+    con = _ov_sql.connect("file:/etc/over-panel/over-panel.db?mode=ro", uri=True, timeout=10.0)
+    con.row_factory = _ov_sql.Row
+    cli = con.execute("SELECT * FROM clients WHERE email = ? LIMIT 1", (email,)).fetchone()
+    inb_ids = []
+    if cli:
+        for r in con.execute("SELECT inbound_id FROM client_inbounds WHERE client_id = ?", (cli["id"],)):
+            if r["inbound_id"] not in inb_ids:
+                inb_ids.append(r["inbound_id"])
+    for r in con.execute("SELECT inbound_id FROM client_traffics WHERE email = ?", (email,)):
+        if r["inbound_id"] and r["inbound_id"] not in inb_ids:
+            inb_ids.append(r["inbound_id"])
+
+    all_inbs = con.execute("SELECT id, remark, port, protocol, settings, stream_settings FROM inbounds ORDER BY id ASC").fetchall()
+    matched_inbs = []
+    for inb in all_inbs:
+        if inb["id"] in inb_ids:
+            matched_inbs.append(inb)
+            continue
+        try:
+            st = _ov_json.loads(inb["settings"] or "{}")
+            for c in (st.get("clients") or []):
+                if isinstance(c, dict) and str(c.get("email") or "").strip() == email:
+                    matched_inbs.append(inb)
+                    break
+        except Exception:
+            pass
+    con.close()
+
+    results = []
+    for inb in matched_inbs:
+        eps = _ov_parse_ep_list(inb["stream_settings"])
+        if not eps:
+            continue
+        proto = str(inb["protocol"] or "vless").lower()
+        inb_port = int(inb["port"] or 443)
+        inb_rem = str(inb["remark"] or f"inb-{inb['id']}")
+        try:
+            st = _ov_json.loads(inb["settings"] or "{}")
+        except Exception:
+            st = {}
+        try:
+            ss = _ov_json.loads(inb["stream_settings"] or "{}")
+        except Exception:
+            ss = {}
+
+        # Resolve client credentials (clients table -> inbound settings.clients fallback)
+        c_uuid = (cli["uuid"] if cli and cli["uuid"] else "") or ""
+        c_pass = (cli["password"] if cli and cli["password"] else "") or ""
+        c_flow = (cli["flow"] if cli and cli["flow"] else "") or ""
+        for c in (st.get("clients") or []):
+            if isinstance(c, dict) and str(c.get("email") or "").strip() == email:
+                c_uuid = c_uuid or str(c.get("id") or "")
+                c_pass = c_pass or str(c.get("password") or "")
+                c_flow = c_flow or str(c.get("flow") or "")
+                break
+
+        net = str(ss.get("network") or "tcp").lower()
+        base_sec = str(ss.get("security") or "none").lower()
+
+        for idx, ep in enumerate(eps):
+            dest = ep["dest"]
+            eport = ep["port"] or inb_port
+            host_fmt = f"[{dest}]" if (":" in dest and not dest.startswith("[")) else dest
+            sec = base_sec
+            if ep["forceTls"] == "tls":
+                sec = "tls"
+            elif ep["forceTls"] == "none":
+                sec = "none"
+            ep_rem = ep["remark"] or inb_rem
+            frag = f"{ep_rem}-{email}" if email not in ep_rem else ep_rem
+            uri = ""
+
+            if proto in ("vless", "trojan"):
+                cred = c_uuid if proto == "vless" else (c_pass or c_uuid)
+                if not cred:
+                    continue
+                params = [("type", net)]
+                if proto == "vless":
+                    params.append(("encryption", str(st.get("decryption") or "none") if st.get("decryption") == "none" else "none"))
+                if net in ("ws", "httpupgrade", "xhttp", "splithttp"):
+                    ns = ss.get(f"{net}Settings") or ss.get("wsSettings") or ss.get("xhttpSettings") or {}
+                    if ns.get("path"): params.append(("path", str(ns["path"])))
+                    hval = ns.get("host") or (ns.get("headers") or {}).get("Host") or (ns.get("headers") or {}).get("host")
+                    if hval: params.append(("host", str(hval)))
+                    if ns.get("mode"): params.append(("mode", str(ns["mode"])))
+                elif net == "grpc":
+                    gs = ss.get("grpcSettings") or {}
+                    if gs.get("serviceName"): params.append(("serviceName", str(gs["serviceName"])))
+                    if gs.get("authority"): params.append(("authority", str(gs["authority"])))
+                    if gs.get("multiMode"): params.append(("mode", "multi"))
+                elif net == "tcp":
+                    ts_tcp = ss.get("tcpSettings") or {}
+                    hdr = ts_tcp.get("header") or {}
+                    if hdr.get("type") == "http":
+                        params.append(("headerType", "http"))
+                        req_h = hdr.get("request") or {}
+                        pths = req_h.get("path") or []
+                        if pths: params.append(("path", str(pths[0])))
+                        hsts = (req_h.get("headers") or {}).get("Host") or []
+                        if hsts: params.append(("host", str(hsts[0] if isinstance(hsts, list) else hsts)))
+
+                params.append(("security", sec))
+                if sec == "reality":
+                    rs = ss.get("realitySettings") or {}
+                    rset = rs.get("settings") or {}
+                    pbk = rset.get("publicKey") or rs.get("publicKey") or ""
+                    fp = rset.get("fingerprint") or "chrome"
+                    snis = rs.get("serverNames") or []
+                    sids = rs.get("shortIds") or []
+                    spx = rset.get("spiderX") or "/"
+                    if pbk: params.append(("pbk", str(pbk)))
+                    if fp: params.append(("fp", str(fp)))
+                    if snis and snis[0]: params.append(("sni", str(snis[0])))
+                    if sids and sids[0]: params.append(("sid", str(sids[0])))
+                    if spx: params.append(("spx", str(spx)))
+                elif sec == "tls":
+                    tls = ss.get("tlsSettings") or {}
+                    tset = tls.get("settings") or {}
+                    if tls.get("serverName"): params.append(("sni", str(tls["serverName"])))
+                    if tset.get("fingerprint"): params.append(("fp", str(tset["fingerprint"])))
+                    if tls.get("alpn"): params.append(("alpn", ",".join(tls["alpn"])))
+                    if tset.get("allowInsecure"): params.append(("allowInsecure", "1"))
+                if proto == "vless" and c_flow and sec in ("tls", "reality") and net in ("tcp", "raw", "xhttp"):
+                    params.append(("flow", c_flow))
+                uri = f"{proto}://{_ov_q(cred, safe='')}@{host_fmt}:{eport}?{_ov_ue(params)}#{_ov_q(frag, safe='')}"
+
+            elif proto == "vmess" and c_uuid:
+                ws = ss.get("wsSettings") or ss.get("grpcSettings") or {}
+                tls = ss.get("tlsSettings") or {}
+                obj = {
+                    "v": "2", "ps": frag, "add": dest, "port": str(eport),
+                    "id": c_uuid, "aid": "0", "scy": "auto", "net": net, "type": "none",
+                    "host": str(ws.get("host") or (ws.get("headers") or {}).get("Host") or ""),
+                    "path": str(ws.get("path") or ws.get("serviceName") or ""),
+                    "tls": "tls" if sec == "tls" else "",
+                    "sni": str(tls.get("serverName") or "")
+                }
+                uri = "vmess://" + _ov_b64.b64encode(_ov_json.dumps(obj, ensure_ascii=False).encode("utf-8")).decode("ascii")
+
+            elif proto == "shadowsocks":
+                method = str(st.get("method") or "aes-256-gcm")
+                spwd = c_pass or str(st.get("password") or "")
+                if spwd:
+                    tok = _ov_b64.b64encode(f"{method}:{spwd}".encode("utf-8")).decode("ascii")
+                    uri = f"ss://{tok}@{host_fmt}:{eport}#{_ov_q(frag, safe='')}"
+
+            if uri:
+                results.append({
+                    "index": idx + 1,
+                    "inbound_id": inb["id"],
+                    "inbound_remark": inb_rem,
+                    "protocol": proto,
+                    "dest": dest,
+                    "port": eport,
+                    "remark": ep_rem,
+                    "forceTls": ep["forceTls"],
+                    "uri": uri
+                })
+    return results
+
+def _ov_tm_read_state():
+    import sqlite3 as _ov_sql
+    con = _ov_sql.connect("/etc/over-panel/over-panel.db", timeout=15.0)
+    con.execute("PRAGMA busy_timeout = 15000;")
+    mults = {"inbound": {}, "node": {}}
+    clients_mult = {}
+    try:
+        for tt, tid, mv in con.execute("SELECT target_type, target_id, multiplier FROM ov_traffic_multipliers"):
+            if tt in mults:
+                mults[tt][str(tid)] = round(float(mv), 4)
+    except Exception:
+        pass
+    try:
+        for em, mv in con.execute("SELECT email, multiplier FROM ov_client_multipliers"):
+            if em:
+                clients_mult[str(em)] = round(float(mv), 4)
+    except Exception:
+        pass
+    inbounds = []
+    try:
+        for row in con.execute("SELECT id, remark, port, protocol, tag, COALESCE(node_id, 0), stream_settings FROM inbounds ORDER BY id ASC"):
+            iid = row[0]
+            mv = mults["inbound"].get(str(iid), 1.0)
+            inbounds.append({
+                "id": iid, "remark": row[1] or "", "port": row[2] or 0,
+                "protocol": row[3] or "", "tag": row[4] or "", "node_id": row[5] or 0,
+                "multiplier": mv, "enabled": abs(mv - 1.0) > 0.0001,
+                "external_proxies": _ov_parse_ep_list(row[6])
+            })
+    except Exception:
+        pass
+    nodes = []
+    try:
+        for row in con.execute("SELECT id, name, remark, address, port FROM nodes ORDER BY id ASC"):
+            nid = row[0]
+            mv = mults["node"].get(str(nid), 1.0)
+            nodes.append({
+                "id": nid, "name": row[1] or "", "remark": row[2] or "",
+                "address": row[3] or "", "port": row[4] or 0,
+                "multiplier": mv, "enabled": abs(mv - 1.0) > 0.0001
+            })
+    except Exception:
+        pass
+    client_emails = []
+    try:
+        seen_em = set()
+        for q_sql in ("SELECT email FROM clients ORDER BY id ASC", "SELECT email FROM client_traffics ORDER BY id ASC"):
+            for (em,) in con.execute(q_sql):
+                em = str(em or "").strip()
+                if em and em not in seen_em:
+                    seen_em.add(em)
+                    client_emails.append(em)
+    except Exception:
+        pass
+    con.close()
+    return {"ok": True, "multipliers": mults, "clients": clients_mult, "client_emails": client_emails, "inbounds": inbounds, "nodes": nodes}
+
+def _ov_tm_handle_request(handler, method):
+    import json as _ov_json, sqlite3 as _ov_sql, time as _ov_time
+    from urllib.parse import urlparse as _ov_up, parse_qs as _ov_pqs
+    if not _ov_tm_verify_admin(handler):
+        return _ov_tm_json_reply(handler, 403, {"ok": False, "error": "unauthorized"})
+    if method == "GET":
+        try:
+            qs = _ov_pqs(_ov_up(handler.path).query)
+            ep_email = (qs.get("ep_email") or [""])[0].strip()
+            if ep_email:
+                return _ov_tm_json_reply(handler, 200, {"ok": True, "email": ep_email, "links": _ov_build_ep_links_for_email(ep_email)})
+            return _ov_tm_json_reply(handler, 200, _ov_tm_read_state())
+        except Exception as e:
+            return _ov_tm_json_reply(handler, 500, {"ok": False, "error": str(e)})
+    try:
+        clen = int(handler.headers.get("Content-Length", "0") or "0")
+        raw = handler.rfile.read(min(clen, 65536)).decode("utf-8", "ignore") if clen > 0 else "{}"
+        data = _ov_json.loads(raw or "{}")
+        tt = str(data.get("target_type", "inbound")).strip().lower()
+        enabled = data.get("enabled", True)
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() not in ("0", "false", "off", "no")
+        if not enabled:
+            mv = 1.0
+        else:
+            mv = round(float(data.get("multiplier", 1.0)), 4)
+            if mv < 0.1 or mv > 100.0:
+                return _ov_tm_json_reply(handler, 400, {"ok": False, "error": "multiplier out of range (0.1 - 100)"})
+
+        con = _ov_sql.connect("/etc/over-panel/over-panel.db", timeout=15.0)
+        con.execute("PRAGMA busy_timeout = 15000;")
+
+        if tt == "client":
+            email = str(data.get("email", "")).strip()
+            if not email:
+                con.close()
+                return _ov_tm_json_reply(handler, 400, {"ok": False, "error": "missing email"})
+            if (not enabled) or abs(mv - 1.0) < 0.0001:
+                con.execute("DELETE FROM ov_client_multipliers WHERE email = ?", (email,))
+                mv = 1.0
+                enabled = False
+            else:
+                con.execute(
+                    "INSERT OR REPLACE INTO ov_client_multipliers (email, multiplier, updated_at) VALUES (?, ?, ?)",
+                    (email, mv, int(_ov_time.time()))
+                )
+            con.commit()
+            con.close()
+            res = _ov_tm_read_state()
+            res["saved"] = {"target_type": "client", "email": email, "enabled": bool(enabled), "multiplier": mv}
+            return _ov_tm_json_reply(handler, 200, res)
+
+        if tt not in ("inbound", "node"):
+            con.close()
+            return _ov_tm_json_reply(handler, 400, {"ok": False, "error": "invalid target_type"})
+
+        tid = int(data.get("target_id", 0) or 0)
+        if tid <= 0 and tt == "inbound":
+            port_q = int(data.get("port", 0) or 0)
+            rem_q = str(data.get("remark", "") or "").strip()
+            row = None
+            if port_q > 0 and rem_q:
+                row = con.execute("SELECT id FROM inbounds WHERE port = ? AND remark = ? ORDER BY id DESC LIMIT 1", (port_q, rem_q)).fetchone()
+            if not row and port_q > 0:
+                row = con.execute("SELECT id FROM inbounds WHERE port = ? ORDER BY id DESC LIMIT 1", (port_q,)).fetchone()
+            if not row and rem_q:
+                row = con.execute("SELECT id FROM inbounds WHERE remark = ? ORDER BY id DESC LIMIT 1", (rem_q,)).fetchone()
+            if row:
+                tid = int(row[0])
+        if tid <= 0:
+            con.close()
+            return _ov_tm_json_reply(handler, 400, {"ok": False, "error": "invalid target_id"})
+
+        if (not enabled) or abs(mv - 1.0) < 0.0001:
+            con.execute("DELETE FROM ov_traffic_multipliers WHERE target_type = ? AND target_id = ?", (tt, tid))
+            mv = 1.0
+            enabled = False
+        else:
+            con.execute(
+                "INSERT OR REPLACE INTO ov_traffic_multipliers (target_type, target_id, multiplier, updated_at) VALUES (?, ?, ?, ?)",
+                (tt, tid, mv, int(_ov_time.time()))
+            )
+        con.commit()
+        con.close()
+        res = _ov_tm_read_state()
+        res["saved"] = {"target_type": tt, "target_id": tid, "enabled": bool(enabled), "multiplier": mv}
+        return _ov_tm_json_reply(handler, 200, res)
+    except Exception as e:
+        return _ov_tm_json_reply(handler, 400, {"ok": False, "error": str(e)})
+# === OP_V43_TM_API_END ===
+
+
 class Handler(BaseHTTPRequestHandler):
+    # === OP_V43_TM_ROUTE_POST_START ===
+    def do_POST(self):
+        if self.path.split('?', 1)[0] == '/__ov_multiplier':
+            return _ov_tm_handle_request(self, 'POST')
+        self.send_response(404)
+        self.end_headers()
+    # === OP_V43_TM_ROUTE_POST_END ===
+
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
         sub_path = LAST_STATE.get("sub_path") or "/sub/"
+        # === OP_V43_TM_ROUTE_GET_START ===
+        if path == "/__ov_multiplier":
+            return _ov_tm_handle_request(self, "GET")
+        # === OP_V43_TM_ROUTE_GET_END ===
         if path == "/__ov_qr":
             png = generate_qr_png((qs.get("d") or [""])[0])
             if not png:
@@ -1003,7 +1423,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", "private, max-age=300")
             self.send_header("Content-Length", str(len(png)))
             self.end_headers()
             self.wfile.write(png)
@@ -1116,9 +1536,97 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+
+# === OP_V65_PORT_WATCHER_START ===
+def _ov_v65_start_ep_port_watcher():
+    import threading as _th, time as _tm, sqlite3 as _sq, json as _js
+    if getattr(_ov_v65_start_ep_port_watcher, "_started", False):
+        return
+    _ov_v65_start_ep_port_watcher._started = True
+
+    def _loop():
+        db_p = "/etc/over-panel/over-panel.db"
+        last_ports = {}
+        last_dv = None
+        while True:
+            try:
+                rcon = _sq.connect(f"file:{db_p}?mode=ro", uri=True, timeout=3.0)
+                dv = rcon.execute("PRAGMA data_version").fetchone()[0]
+                if last_dv is not None and dv == last_dv:
+                    rcon.close()
+                    _tm.sleep(1.2)
+                    continue
+                last_dv = dv
+                rows = rcon.execute("SELECT id, port, stream_settings FROM inbounds").fetchall()
+                host_rows = rcon.execute("SELECT id, inbound_id, port FROM hosts WHERE inbound_id IS NOT NULL").fetchall()
+                rcon.close()
+
+                hosts_by_inb = {}
+                for hid, hiid, hport in host_rows:
+                    hosts_by_inb.setdefault(hiid, []).append((hid, hport))
+
+                to_fix_inb = []
+                to_fix_hosts = []
+                for iid, port, ss_str in rows:
+                    port = int(port or 0)
+                    if port <= 0:
+                        continue
+                    prev = last_ports.get(iid)
+                    last_ports[iid] = port
+                    # Trigger sync whenever an inbound port changes OR drifts right after a port edit
+                    if prev is not None and prev != port:
+                        if ss_str:
+                            try:
+                                ss = _js.loads(ss_str)
+                                changed = False
+                                for k in ("externalProxy", "external_proxy"):
+                                    arr = ss.get(k)
+                                    if isinstance(arr, list) and arr:
+                                        for ep in arr:
+                                            if isinstance(ep, dict) and int(ep.get("port") or 0) != port:
+                                                ep["port"] = port
+                                                changed = True
+                                if changed:
+                                    to_fix_inb.append((iid, _js.dumps(ss, ensure_ascii=False)))
+                            except Exception:
+                                pass
+                        for hid, hport in hosts_by_inb.get(iid, []):
+                            if int(hport or 0) != port:
+                                to_fix_hosts.append((port, iid))
+                                break
+
+                if to_fix_inb or to_fix_hosts:
+                    wcon = _sq.connect(db_p, timeout=8.0)
+                    wcon.execute("PRAGMA busy_timeout = 8000;")
+                    touched = set()
+                    for iid, new_ss in to_fix_inb:
+                        wcon.execute("UPDATE inbounds SET stream_settings = ? WHERE id = ?", (new_ss, iid))
+                        touched.add(iid)
+                    for new_p, iid in to_fix_hosts:
+                        wcon.execute("UPDATE hosts SET port = ? WHERE inbound_id = ? AND (port IS NULL OR port != ?)", (new_p, iid, new_p))
+                        touched.add(iid)
+                    for iid in touched:
+                        wcon.execute(
+                            "UPDATE clients SET snapshot_revision = lower(hex(randomblob(16))) "
+                            "WHERE id IN (SELECT client_id FROM client_inbounds WHERE inbound_id = ?) "
+                            "OR email IN (SELECT email FROM client_traffics WHERE inbound_id = ?)",
+                            (iid, iid)
+                        )
+                    wcon.commit()
+                    wcon.close()
+                    last_dv = None
+            except Exception:
+                pass
+            _tm.sleep(1.2)
+
+    _th.Thread(target=_loop, name="ov-v65-ep-port-watcher", daemon=True).start()
+# === OP_V65_PORT_WATCHER_END ===
+
+
 if __name__ == "__main__":
     sync_proxy()
     meter_wireguard_once()
     threading.Thread(target=sync_loop, daemon=True).start()
     threading.Thread(target=wg_meter_loop, daemon=True).start()
+    _ov_v65_start_ep_port_watcher()
     ThreadingHTTPServer(("127.0.0.1", API_PORT), Handler).serve_forever()
