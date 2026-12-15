@@ -1068,8 +1068,8 @@
 /* OV_VERSION_V120_START */
 (function () {
   const TARGET_VER = "v1.4.0";
-  const EXACT_RE = /^v?1\.[02]\.0$/i;
-  const BRAND_RE = /(Over-Panel\s*)v?1\.[02]\.0/gi;
+  const EXACT_RE = /^v?1\.[0-3]\.\d+$/i;
+  const BRAND_RE = /(Over-Panel\s*)v?1\.[0-3]\.\d+/gi;
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "INPUT", "CODE", "PRE", "NOSCRIPT"]);
 
   function updatePanelVersion(root) {
@@ -1080,7 +1080,7 @@
       const parent = node.parentElement;
       if (!parent || SKIP_TAGS.has(parent.tagName)) continue;
       const val = node.nodeValue;
-      if (!val || val.indexOf("1.0.0") === -1) continue;
+      if (!val || !/1\.[0-3]\.\d+/.test(val)) continue;
 
       const trimmed = val.trim();
       if (EXACT_RE.test(trimmed)) {
