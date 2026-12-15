@@ -140,7 +140,7 @@ if [[ ! -d "$PKG_SRC" ]]; then
   fi
 fi
 
-pkill -9 -x over-panel 2>/dev/null || true
+systemctl stop over-panel 2>/dev/null || true; pkill -9 -f "^/usr/local/over-panel/over-panel" 2>/dev/null || true
 rm -rf "${INSTALL_DIR}.old"
 if [[ -d "$INSTALL_DIR" ]]; then
   mv "$INSTALL_DIR" "${INSTALL_DIR}.old"
