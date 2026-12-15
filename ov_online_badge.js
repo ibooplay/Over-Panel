@@ -1089,7 +1089,7 @@
         BRAND_RE.lastIndex = 0;
         node.nodeValue = val.replace(BRAND_RE, "$1" + TARGET_VER);
       } else if (parent.closest(".sider-version, .op-login-mini-foot, .op-sider-meta, .op-sider-tagline")) {
-        node.nodeValue = val.replace(/v?1\.[02]\.0/gi, TARGET_VER);
+        node.nodeValue = val.replace(/v?1\.[0-3]\.\d+/gi, TARGET_VER);
       }
     }
   }

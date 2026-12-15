@@ -480,7 +480,7 @@ echo -e "Setting up systemd unit..."
 systemctl daemon-reload
 systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 systemctl restart over-panel
-# Over-Panel v1.3.0 post-install optimization hook
+# Over-Panel v1.4.0 post-install optimization hook
 echo "${LATEST_TAG}" > "${INSTALL_DIR}/VERSION" 2>/dev/null || true
 if [[ ! -f "${INSTALL_DIR}/ov_online_badge.js" ]]; then
   printf '/* ov_online_badge disabled in %s */\n' "${LATEST_TAG}" > "${INSTALL_DIR}/ov_online_badge.js"
