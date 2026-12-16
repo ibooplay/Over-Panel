@@ -491,7 +491,7 @@ _op_get "overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "has_assign_op
 _op_get "reseller_portal.html" "${OP_DIR}/reseller_portal.html" "OP_RESELLER_LAYOUT_FIX_START" 100000
 _op_get "dist/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
 cp -f "${OP_DIR}/dist/openapi.json" "${OP_DIR}/openapi.json" 2>/dev/null || true
-_op_get "overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "OP_RESELLER_CLEAN_NGX_START" 20000
+_op_get "overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "OP_RESELLER_CLEAN_NGX_V2" 20000
 _op_get "overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" "overpanel-online-api.py" 50
 [[ -s "${OP_DIR}/overpanel-online-api.py" ]] && install -m 755 "${OP_DIR}/overpanel-online-api.py" /usr/local/bin/overpanel-online-api.py
 [[ -s "${OP_DIR}/overpanel-online-api.service" ]] && cp -f "${OP_DIR}/overpanel-online-api.service" /etc/systemd/system/overpanel-online-api.service

@@ -363,17 +363,16 @@ def build_nginx_conf(cfg, wg_sids):
         add_header Cache-Control "no-store" always;
     }}
 
+
+
     # === OP_OPENAPI_NGX_START ===
     location = /__ov_openapi.json {{
         alias /usr/local/over-panel/dist/openapi.json;
         default_type application/json;
-        add_header Cache-Control "no-cache, must-revalidate" always;
     }}
-
-    location = /panel/api/openapi.json {{
+    location ~* /panel/api/openapi[.]json$ {{
         alias /usr/local/over-panel/dist/openapi.json;
         default_type application/json;
-        add_header Cache-Control "no-cache, must-revalidate" always;
     }}
     # === OP_OPENAPI_NGX_END ===
 
@@ -412,9 +411,11 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 120s;
 {ssl_proxy}    }}
 
-    # === OP_RESELLER_CLEAN_NGX_START ===
+
+
+    # === OP_RESELLER_CLEAN_NGX_V2 ===
     location ~* ^(/[^/]+)?/reseller(/.*)?$ {{
-        proxy_pass http://127.0.0.1:{panel_port};
+        proxy_pass {scheme}://{listen}:{port};
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $ov_conn_upgrade;
@@ -439,7 +440,7 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 300s;
 {ssl_proxy}
         sub_filter_once on;
-        sub_filter '</body>' '<script src="/__ov_badge.js?v=v1.4.0-1797376405"></script></body>';
+        sub_filter '</body>' '<script src="/__ov_badge.js?v=v1.4.0-1797413562"></script></body>';
     }}
 }}
 """
