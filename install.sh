@@ -480,11 +480,35 @@ echo -e "Setting up systemd unit..."
 systemctl daemon-reload
 systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 systemctl restart over-panel
-# Over-Panel v1.4.0 post-install optimization hook
-echo "${LATEST_TAG}" > "${INSTALL_DIR}/VERSION" 2>/dev/null || true
-if [[ ! -f "${INSTALL_DIR}/ov_online_badge.js" ]]; then
-  printf '/* ov_online_badge disabled in %s */\n' "${LATEST_TAG}" > "${INSTALL_DIR}/ov_online_badge.js"
+# === OP_V140_FULL_SYNC_START ===
+OP_DIR="${INSTALL_DIR:-/usr/local/over-panel}"
+OP_RAW="https://raw.githubusercontent.com/ibooplay/Over-Panel/main"
+OP_BUST="$(date +%s)"
+mkdir -p "${OP_DIR}/dist"
+_op_get(){ local r="$1" d="$2" m="${3:-}" z="${4:-100}"; if [[ -f "$d" ]] && [[ $(wc -c < "$d" 2>/dev/null || echo 0) -ge "$z" ]] && { [[ -z "$m" ]] || grep -q "$m" "$d" 2>/dev/null; }; then return 0; fi; curl -fsSL --retry 5 "${OP_RAW}/${r}?t=${OP_BUST}" -o "${d}.tmp" && mv -f "${d}.tmp" "$d" || rm -f "${d}.tmp"; }
+_op_get "ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "OP_RS_ASSIGN_UI_START" 100000
+_op_get "overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "has_assign_op" 50000
+_op_get "reseller_portal.html" "${OP_DIR}/reseller_portal.html" "OP_RESELLER_LAYOUT_FIX_START" 100000
+_op_get "dist/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
+cp -f "${OP_DIR}/dist/openapi.json" "${OP_DIR}/openapi.json" 2>/dev/null || true
+_op_get "overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "OP_RESELLER_CLEAN_NGX_START" 20000
+_op_get "overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" "overpanel-online-api.py" 50
+[[ -s "${OP_DIR}/overpanel-online-api.py" ]] && install -m 755 "${OP_DIR}/overpanel-online-api.py" /usr/local/bin/overpanel-online-api.py
+[[ -s "${OP_DIR}/overpanel-online-api.service" ]] && cp -f "${OP_DIR}/overpanel-online-api.service" /etc/systemd/system/overpanel-online-api.service
+chmod 755 "${OP_DIR}/overpanel-reseller.py" 2>/dev/null || true
+command -v nginx >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx python3; } >/dev/null 2>&1 || true
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl enable --now nginx >/dev/null 2>&1 || true
+systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
+systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
+sleep 2
+if [[ -f /etc/nginx/conf.d/overpanel-online-badge.conf ]]; then
+  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.4.0}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
 fi
+systemctl restart over-panel >/dev/null 2>&1 || true
+echo "${LATEST_TAG:-v1.4.0}" > "${OP_DIR}/VERSION" 2>/dev/null || true
+# === OP_V140_FULL_SYNC_END ===
 CACHE_VER="${LATEST_TAG}-$(date +%s)"
 if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
   sed -i -E "s/__ov_badge\.js\?v=[A-Za-z0-9._-]+/__ov_badge.js?v=${CACHE_VER}/g" /usr/local/bin/overpanel-online-api.py 2>/dev/null || true

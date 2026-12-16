@@ -1,3 +1,10 @@
+/* OP_STANDALONE_RESELLER_GUARD_START */
+(function () {
+  var __opPath = (window.location && window.location.pathname) || "";
+  if (/\/reseller(\/|$)/i.test(__opPath) && !/\/panel\/resellers?(\/|$)/i.test(__opPath)) {
+    return;
+  }
+/* OP_STANDALONE_RESELLER_GUARD_BODY */
 /* OP_OPENAPI_FALLBACK_START */
 (function () {
   if (window.__OP_OPENAPI_FALLBACK__) return;
@@ -11723,3 +11730,605 @@
   });
 })();
 /* === OP_V88_TUNNEL_GUARD_PRO_END === */
+
+
+/* OP_RS_ASSIGN_UI_START */
+(function () {
+  if (window.__OP_RS_ASSIGN_UI_V1__) return;
+  window.__OP_RS_ASSIGN_UI_V1__ = true;
+
+  const STYLE_ID = "op-rs-assign-style-v1";
+  let overviewCache = null;
+  let createSelected = new Set(); // key: inboundId + "::" + email
+  let createAssignAll = false;
+  let createReassign = false;
+  let createSearch = "";
+  let createLimit = 80;
+  let modalState = null;
+
+  function isFa() {
+    const l = (document.documentElement.lang || localStorage.getItem("i18nextLng") || "fa").toLowerCase();
+    return l.startsWith("fa") || document.documentElement.dir === "rtl";
+  }
+  function T(fa, en) { return isFa() ? fa : en; }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+  }
+  function fmtBytes(b) {
+    b = Number(b || 0);
+    if (!b || b <= 0) return "0 B";
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+    return (i >= 2 ? b.toFixed(2) : b.toFixed(0)) + " " + u[i];
+  }
+  function basePath() {
+    const bp = (window.OP_BASE_PATH || "/").replace(/\/+$/, "");
+    return bp === "" ? "" : bp;
+  }
+  function showToast(msg, isErr) {
+    let el = document.getElementById("op-rs-assign-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "op-rs-assign-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.className = "op-rsa-toast show" + (isErr ? " is-err" : "");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove("show"), 3600);
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement("style");
+    st.id = STYLE_ID;
+    st.textContent = `
+      .op-rsa-box{margin-top:12px;padding:14px 16px;border-radius:16px;border:1px solid var(--op-border-accent,#e2be5b5c);background:linear-gradient(160deg,var(--op-surface-2,#161d2e) 0%,var(--op-input-bg,#0a0e17) 100%);display:flex;flex-direction:column;gap:10px}
+      .op-rsa-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+      .op-rsa-title{font-size:13px;font-weight:900;color:var(--op-accent-bright,#f7e3a1);display:inline-flex;align-items:center;gap:7px}
+      .op-rsa-count{font-size:11px;font-weight:900;padding:3px 10px;border-radius:999px;background:var(--op-accent-soft,#e2be5b24);border:1px solid var(--op-border-accent,#e2be5b5c);color:var(--op-accent-bright,#f7e3a1)}
+      .op-rsa-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .op-rsa-all-pill{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:11px;cursor:pointer;font-size:12px;font-weight:800;border:1px solid var(--op-border-accent,#e2be5b5c);background:var(--op-accent-soft,#e2be5b24);color:var(--op-accent-bright,#f7e3a1);user-select:none}
+      .op-rsa-all-pill input,.op-rsa-sub-pill input{accent-color:var(--op-accent,#e2be5b);width:15px;height:15px;margin:0;cursor:pointer}
+      .op-rsa-sub-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:10px;cursor:pointer;font-size:11.5px;font-weight:700;border:1px solid var(--op-border-line,#ffffff16);background:var(--op-input-bg,#0a0e17);color:var(--op-text-sub,#9aa7bd);user-select:none}
+      .op-rsa-btn{height:32px;padding:0 11px;border-radius:10px;border:1px solid var(--op-border-line,#ffffff16);background:var(--op-surface-1,#101522);color:var(--op-text-main,#f3f6fb);font-size:11.5px;font-weight:800;cursor:pointer;transition:all .15s}
+      .op-rsa-btn:hover{border-color:var(--op-border-accent,#e2be5b5c);color:var(--op-accent-bright,#f7e3a1);background:var(--op-accent-soft,#e2be5b24)}
+      .op-rsa-btn.is-primary{background:linear-gradient(135deg,var(--op-accent-bright,#f7e3a1),var(--op-accent-deep,#ae8424));color:var(--op-btn-fg,#120e04);border-color:transparent}
+      .op-rsa-btn.is-danger{color:#fb7185;border-color:rgba(244,63,94,.45);background:rgba(244,63,94,.12)}
+      .op-rsa-search{width:100%;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--op-border-line,#ffffff16)!important;background:var(--op-input-bg,#0a0e17)!important;color:var(--op-text-main,#f3f6fb)!important;font-size:12.5px;font-weight:600;box-sizing:border-box}
+      .op-rsa-list{max-height:260px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:7px;padding:2px}
+      .op-rsa-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:11px;border:1px solid var(--op-border-line,#ffffff16);background:var(--op-input-bg,#0a0e17);cursor:pointer;transition:border-color .14s,background .14s;min-width:0}
+      .op-rsa-item:hover{border-color:var(--op-border-accent,#e2be5b5c)}
+      .op-rsa-item.is-checked{border-color:var(--op-accent,#e2be5b);background:var(--op-accent-soft,#e2be5b24)}
+      .op-rsa-item.is-owned-other{opacity:.72}
+      .op-rsa-item input{accent-color:var(--op-accent,#e2be5b);width:15px;height:15px;flex-shrink:0;margin:0}
+      .op-rsa-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+      .op-rsa-email{font-size:12px;font-weight:800;color:var(--op-text-main,#f3f6fb);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;direction:ltr;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .op-rsa-tags{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10px;color:var(--op-text-sub,#9aa7bd)}
+      .op-rsa-tag{padding:1px 6px;border-radius:6px;background:rgba(148,163,184,.14);font-weight:700;direction:ltr}
+      .op-rsa-tag.is-free{color:#34d399;background:rgba(16,185,129,.16)}
+      .op-rsa-tag.is-own{color:#fbbf24;background:rgba(245,158,11,.18)}
+      .op-rsa-tag.is-mine{color:#38bdf8;background:rgba(56,189,248,.18)}
+      .op-rsa-empty{grid-column:1/-1;text-align:center;padding:18px;font-size:12px;color:var(--op-text-sub,#9aa7bd);border:1px dashed var(--op-border-line,#ffffff16);border-radius:11px}
+      .op-rsa-more{grid-column:1/-1;text-align:center;padding:4px}
+      .op-rsa-modal-bg{position:fixed;inset:0;z-index:3200;background:rgba(4,7,14,.78);backdrop-filter:blur(14px);display:flex;align-items:center;justify-content:center;padding:16px}
+      .op-rsa-modal{width:min(860px,100%);max-height:88vh;display:flex;flex-direction:column;border-radius:20px;border:1px solid var(--op-border-accent,#e2be5b5c);background:linear-gradient(168deg,var(--op-surface-2,#161d2e),var(--op-surface-1,#101522));box-shadow:0 28px 80px rgba(0,0,0,.78);color:var(--op-text-main,#f3f6fb);overflow:hidden}
+      .op-rsa-mhead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 18px;border-bottom:1px solid var(--op-border-line,#ffffff16)}
+      .op-rsa-mbody{padding:15px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;flex:1}
+      .op-rsa-mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:13px 18px;border-top:1px solid var(--op-border-line,#ffffff16);background:rgba(0,0,0,.18)}
+      .op-rsa-toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,16px);opacity:0;pointer-events:none;z-index:3500;padding:10px 18px;border-radius:12px;background:var(--op-surface-2,#161d2e);border:1px solid var(--op-border-accent,#e2be5b5c);color:var(--op-accent-bright,#f7e3a1);font-size:12.5px;font-weight:900;transition:all .2s;box-shadow:0 12px 30px rgba(0,0,0,.55)}
+      .op-rsa-toast.show{opacity:1;transform:translate(-50%,0)}
+      .op-rsa-toast.is-err{color:#fb7185;border-color:rgba(244,63,94,.6)}
+      html[data-op-theme=ivory] .op-rsa-box,html[data-op-theme=ivory] .op-rsa-modal{background:#fff!important;color:#0f172a!important;border-color:rgba(180,122,16,.38)!important}
+      html[data-op-theme=ivory] .op-rsa-item,html[data-op-theme=ivory] .op-rsa-search,html[data-op-theme=ivory] .op-rsa-sub-pill{background:#f8fafc!important;color:#0f172a!important;border-color:rgba(15,23,42,.15)!important}
+    `;
+    document.head.appendChild(st);
+  }
+
+  function getSelectedCreateInbounds() {
+    const host = document.querySelector("#op-rs-new-inbs");
+    if (!host) return [];
+    return Array.from(host.querySelectorAll("input[type=checkbox]:checked")).map((i) => Number(i.value)).filter(Boolean);
+  }
+
+  function filterClients(inbIds, search, reassignAllowed, excludeResellerId) {
+    const all = (overviewCache && Array.isArray(overviewCache.existingClients)) ? overviewCache.existingClients : [];
+    const inbSet = inbIds && inbIds.length ? new Set(inbIds.map(Number)) : null;
+    const q = (search || "").trim().toLowerCase();
+    return all.filter((c) => {
+      if (inbSet && !inbSet.has(Number(c.inboundId))) return false;
+      if (q) {
+        const hay = (String(c.email) + " " + String(c.inboundRemark) + " " + String(c.inboundPort) + " " + String(c.assignedResellerName || "")).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (!reassignAllowed && c.assignedResellerId && Number(c.assignedResellerId) !== Number(excludeResellerId || 0)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  function clientKey(c) { return String(c.inboundId) + "::" + String(c.email); }
+
+  function renderCreateAssignBox() {
+    const inbBox = document.querySelector("#op-rs-new-inbs");
+    if (!inbBox) return;
+    injectStyles();
+
+    let box = document.getElementById("op-rs-assign-box");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "op-rs-assign-box";
+      box.className = "op-rsa-box";
+      const anchor = inbBox.closest(".op-ot-field") || inbBox;
+      anchor.insertAdjacentElement("afterend", box);
+
+      if (!inbBox.dataset.opRsaBound) {
+        inbBox.dataset.opRsaBound = "1";
+        inbBox.addEventListener("change", () => {
+          createLimit = 80;
+          renderCreateAssignBox();
+        });
+      }
+    }
+
+    const selInbs = getSelectedCreateInbounds();
+    const eligibleAll = filterClients(selInbs, "", createReassign, 0);
+    const filtered = filterClients(selInbs, createSearch, createReassign, 0);
+    const eligibleKeys = new Set(eligibleAll.map(clientKey));
+    Array.from(createSelected).forEach((k) => { if (!eligibleKeys.has(k)) createSelected.delete(k); });
+
+    const effectiveCount = createAssignAll ? eligibleAll.length : createSelected.size;
+    const slice = filtered.slice(0, createLimit);
+
+    box.innerHTML = `
+      <div class="op-rsa-head">
+        <div class="op-rsa-title">
+          <span>📥</span>
+          <span>${esc(T("اختصاص / انتقال کلاینت‌های موجود به این نماینده", "Assign Existing Clients to This Reseller"))}</span>
+        </div>
+        <span class="op-rsa-count">${esc(T(`انتخاب‌شده: ${effectiveCount} از ${eligibleAll.length}`, `Selected: ${effectiveCount} / ${eligibleAll.length}`))}</span>
+      </div>
+      <div class="op-rsa-controls">
+        <label class="op-rsa-all-pill">
+          <input type="checkbox" id="op-rsa-c-all" ${createAssignAll ? "checked" : ""}>
+          <span>${esc(T(`انتخاب همه کلاینت‌های اینباندهای انتخاب‌شده (${eligibleAll.length})`, `Assign ALL clients in selected inbounds (${eligibleAll.length})`))}</span>
+        </label>
+        <button type="button" class="op-rsa-btn" id="op-rsa-c-selfilt">${esc(T("تیک زدن همه موارد زیر", "Tick All Filtered"))}</button>
+        <button type="button" class="op-rsa-btn" id="op-rsa-c-clear">${esc(T("لغو انتخاب", "Clear"))}</button>
+        <label class="op-rsa-sub-pill">
+          <input type="checkbox" id="op-rsa-c-reassign" ${createReassign ? "checked" : ""}>
+          <span>${esc(T("شامل کلاینت‌های سایر نمایندگان", "Include clients owned by other resellers"))}</span>
+        </label>
+      </div>
+      <input type="search" class="op-rsa-search" id="op-rsa-c-search" value="${esc(createSearch)}" placeholder="${esc(T("جستجوی ایمیل / کلاینت در اینباندهای انتخاب‌شده...", "Search client email / inbound..."))}">
+      <div class="op-rsa-list" id="op-rsa-c-list">
+        ${slice.length === 0
+          ? `<div class="op-rsa-empty">${esc(T("کلاینت آزادی در اینباندهای انتخاب‌شده یافت نشد.", "No available clients found in the selected inbounds."))}</div>`
+          : slice.map((c) => {
+              const k = clientKey(c);
+              const chk = createAssignAll || createSelected.has(k);
+              const ownTag = c.assignedResellerId
+                ? `<span class="op-rsa-tag is-own">${esc(T("نماینده: ", "Reseller: ") + (c.assignedResellerName || c.assignedResellerUsername))}</span>`
+                : `<span class="op-rsa-tag is-free">${esc(T("آزاد / ادمین", "Unassigned"))}</span>`;
+              const trTxt = c.totalBytes > 0 ? `${fmtBytes(c.usedBytes)} / ${fmtBytes(c.totalBytes)}` : `${fmtBytes(c.usedBytes)} / ∞`;
+              return `<label class="op-rsa-item ${chk ? "is-checked" : ""} ${c.assignedResellerId ? "is-owned-other" : ""}" data-k="${esc(k)}">
+                <input type="checkbox" ${chk ? "checked" : ""} ${createAssignAll ? "disabled" : ""} data-k="${esc(k)}">
+                <div class="op-rsa-meta">
+                  <div class="op-rsa-email">${esc(c.email)}</div>
+                  <div class="op-rsa-tags">
+                    <span class="op-rsa-tag">#${c.inboundId} · ${esc(c.inboundRemark)} (${c.inboundPort})</span>
+                    <span class="op-rsa-tag">${esc(trTxt)}</span>
+                    ${ownTag}
+                  </div>
+                </div>
+              </label>`;
+            }).join("")}
+        ${filtered.length > slice.length
+          ? `<div class="op-rsa-more"><button type="button" class="op-rsa-btn" id="op-rsa-c-more">${esc(T(`نمایش ۱۰۰ کلاینت بیشتر (باقی‌مانده: ${filtered.length - slice.length})`, `Show 100 more (${filtered.length - slice.length} remaining)`))}</button></div>`
+          : ""}
+      </div>
+    `;
+
+    const inpSearch = box.querySelector("#op-rsa-c-search");
+    if (inpSearch) {
+      inpSearch.addEventListener("input", (e) => {
+        createSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        renderCreateAssignBox();
+        const nextInp = document.querySelector("#op-rsa-c-search");
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch (_) {} }
+      });
+    }
+    box.querySelector("#op-rsa-c-all")?.addEventListener("change", (e) => {
+      createAssignAll = !!e.target.checked;
+      renderCreateAssignBox();
+    });
+    box.querySelector("#op-rsa-c-reassign")?.addEventListener("change", (e) => {
+      createReassign = !!e.target.checked;
+      renderCreateAssignBox();
+    });
+    box.querySelector("#op-rsa-c-selfilt")?.addEventListener("click", () => {
+      createAssignAll = false;
+      filtered.forEach((c) => createSelected.add(clientKey(c)));
+      renderCreateAssignBox();
+    });
+    box.querySelector("#op-rsa-c-clear")?.addEventListener("click", () => {
+      createAssignAll = false;
+      createSelected.clear();
+      renderCreateAssignBox();
+    });
+    box.querySelector("#op-rsa-c-more")?.addEventListener("click", () => {
+      createLimit += 100;
+      renderCreateAssignBox();
+    });
+    box.querySelector("#op-rsa-c-list")?.addEventListener("change", (e) => {
+      const inp = e.target.closest("input[data-k]");
+      if (!inp) return;
+      const k = inp.getAttribute("data-k");
+      if (inp.checked) createSelected.add(k); else createSelected.delete(k);
+      renderCreateAssignBox();
+    });
+  }
+
+  function findResellerForCard(card) {
+    if (!overviewCache || !Array.isArray(overviewCache.resellers)) return null;
+    const idAttr = card.getAttribute("data-id") || card.querySelector("[data-id]")?.getAttribute("data-id");
+    if (idAttr) {
+      const found = overviewCache.resellers.find((r) => String(r.id) === String(idAttr));
+      if (found) return found;
+    }
+    const uEl = card.querySelector(".op-rs-card-user");
+    if (uEl) {
+      const u = (uEl.textContent || "").replace(/^@/, "").trim().toLowerCase();
+      const found = overviewCache.resellers.find((r) => String(r.username || "").toLowerCase() === u);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function attachCardButtons() {
+    const cards = document.querySelectorAll(".op-rs-card");
+    if (!cards.length || !overviewCache) return;
+    injectStyles();
+    cards.forEach((card) => {
+      if (card.querySelector(".op-rsa-card-btn")) return;
+      const res = findResellerForCard(card);
+      if (!res) return;
+      const acts = card.querySelector(".op-rs-acts, .op-ot-link-acts");
+      if (!acts) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "op-ot-mini op-rsa-card-btn";
+      btn.textContent = T("اختصاص کلاینت", "Assign Clients");
+      btn.addEventListener("click", () => openAssignModal(res));
+      acts.appendChild(btn);
+    });
+  }
+
+  function openAssignModal(reseller) {
+    injectStyles();
+    const allowed = Array.isArray(reseller.allowedInbounds) ? reseller.allowedInbounds.map(Number) : [];
+    modalState = {
+      reseller,
+      tab: "assign", // assign | owned
+      inbIds: new Set(allowed),
+      selected: new Set(),
+      assignAll: false,
+      reassign: false,
+      search: "",
+      limit: 100,
+    };
+    renderAssignModal();
+  }
+
+  function closeAssignModal() {
+    document.getElementById("op-rsa-modal-bg")?.remove();
+    modalState = null;
+  }
+
+  function renderAssignModal() {
+    if (!modalState || !overviewCache) return;
+    let bg = document.getElementById("op-rsa-modal-bg");
+    if (!bg) {
+      bg = document.createElement("div");
+      bg.id = "op-rsa-modal-bg";
+      bg.className = "op-rsa-modal-bg";
+      bg.addEventListener("click", (e) => { if (e.target === bg) closeAssignModal(); });
+      document.body.appendChild(bg);
+    }
+
+    const r = modalState.reseller;
+    const inbounds = overviewCache.inbounds || [];
+    const inbArr = Array.from(modalState.inbIds);
+    const allClients = overviewCache.existingClients || [];
+    const ownedByThis = allClients.filter((c) => Number(c.assignedResellerId) === Number(r.id));
+
+    let listItems = [];
+    if (modalState.tab === "owned") {
+      const q = modalState.search.trim().toLowerCase();
+      listItems = ownedByThis.filter((c) => !q || (c.email + " " + c.inboundRemark).toLowerCase().includes(q));
+    } else {
+      listItems = filterClients(inbArr, modalState.search, modalState.reassign, r.id)
+        .filter((c) => Number(c.assignedResellerId) !== Number(r.id));
+    }
+
+    const eligibleAll = filterClients(inbArr, "", modalState.reassign, r.id)
+      .filter((c) => Number(c.assignedResellerId) !== Number(r.id));
+    const slice = listItems.slice(0, modalState.limit);
+    const effCnt = modalState.tab === "assign" && modalState.assignAll ? eligibleAll.length : modalState.selected.size;
+
+    bg.innerHTML = `
+      <div class="op-rsa-modal">
+        <div class="op-rsa-mhead">
+          <div>
+            <div class="op-rsa-title">📥 ${esc(T(`انتقال و مدیریت کلاینت‌های نماینده: ${r.displayName || r.username}`, `Assign Clients to Reseller: ${r.displayName || r.username}`))}</div>
+            <div style="font-size:11px;color:var(--op-text-sub,#9aa7bd);margin-top:2px">${esc(T(`کلاینت‌های فعلی این نماینده: ${ownedByThis.length}`, `Currently assigned: ${ownedByThis.length}`))}</div>
+          </div>
+          <button type="button" class="op-rsa-btn" id="op-rsa-m-close">✕</button>
+        </div>
+        <div class="op-rsa-mbody">
+          <div class="op-rsa-controls">
+            <button type="button" class="op-rsa-btn ${modalState.tab === "assign" ? "is-primary" : ""}" id="op-rsa-tab-assign">${esc(T(`اختصاص کلاینت جدید (${eligibleAll.length})`, `Assign Clients (${eligibleAll.length})`))}</button>
+            <button type="button" class="op-rsa-btn ${modalState.tab === "owned" ? "is-primary" : ""}" id="op-rsa-tab-owned">${esc(T(`کلاینت‌های فعلی نماینده (${ownedByThis.length})`, `Current Clients (${ownedByThis.length})`))}</button>
+          </div>
+          ${modalState.tab === "assign" ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px" id="op-rsa-m-inbs">
+              ${inbounds.map((inb) => {
+                const chk = modalState.inbIds.has(Number(inb.id));
+                return `<label class="op-rsa-sub-pill" style="${chk ? "border-color:var(--op-accent);color:var(--op-accent-bright);background:var(--op-accent-soft)" : ""}">
+                  <input type="checkbox" value="${inb.id}" ${chk ? "checked" : ""}>
+                  <span>#${inb.id} ${esc(inb.remark)} (${inb.port}) [${inb.clientCount}]</span>
+                </label>`;
+              }).join("")}
+            </div>
+            <div class="op-rsa-controls">
+              <label class="op-rsa-all-pill">
+                <input type="checkbox" id="op-rsa-m-all" ${modalState.assignAll ? "checked" : ""}>
+                <span>${esc(T(`انتخاب همه کلاینت‌های اینباندهای انتخاب‌شده (${eligibleAll.length})`, `Assign ALL in selected inbounds (${eligibleAll.length})`))}</span>
+              </label>
+              <button type="button" class="op-rsa-btn" id="op-rsa-m-selfilt">${esc(T("تیک زدن همه موارد زیر", "Tick All Filtered"))}</button>
+              <button type="button" class="op-rsa-btn" id="op-rsa-m-clear">${esc(T("لغو انتخاب", "Clear"))}</button>
+              <label class="op-rsa-sub-pill">
+                <input type="checkbox" id="op-rsa-m-reassign" ${modalState.reassign ? "checked" : ""}>
+                <span>${esc(T("شامل کلاینت‌های سایر نمایندگان", "Include other resellers' clients"))}</span>
+              </label>
+            </div>
+          ` : `
+            <div class="op-rsa-controls">
+              <button type="button" class="op-rsa-btn" id="op-rsa-m-selfilt">${esc(T("انتخاب همه", "Select All"))}</button>
+              <button type="button" class="op-rsa-btn" id="op-rsa-m-clear">${esc(T("لغو انتخاب", "Clear"))}</button>
+            </div>
+          `}
+          <input type="search" class="op-rsa-search" id="op-rsa-m-search" value="${esc(modalState.search)}" placeholder="${esc(T("جستجوی ایمیل / کلاینت...", "Search client email..."))}">
+          <div class="op-rsa-list" style="max-height:330px" id="op-rsa-m-list">
+            ${slice.length === 0
+              ? `<div class="op-rsa-empty">${esc(T("موردی یافت نشد.", "No clients found."))}</div>`
+              : slice.map((c) => {
+                  const k = clientKey(c);
+                  const chk = (modalState.tab === "assign" && modalState.assignAll) || modalState.selected.has(k);
+                  const badge = Number(c.assignedResellerId) === Number(r.id)
+                    ? `<span class="op-rsa-tag is-mine">${esc(T("متعلق به این نماینده", "Assigned here"))}</span>`
+                    : (c.assignedResellerId
+                      ? `<span class="op-rsa-tag is-own">${esc(T("نماینده: ", "Reseller: ") + (c.assignedResellerName || c.assignedResellerUsername))}</span>`
+                      : `<span class="op-rsa-tag is-free">${esc(T("آزاد", "Free"))}</span>`);
+                  return `<label class="op-rsa-item ${chk ? "is-checked" : ""}" data-k="${esc(k)}">
+                    <input type="checkbox" ${chk ? "checked" : ""} ${modalState.tab === "assign" && modalState.assignAll ? "disabled" : ""} data-k="${esc(k)}">
+                    <div class="op-rsa-meta">
+                      <div class="op-rsa-email">${esc(c.email)}</div>
+                      <div class="op-rsa-tags">
+                        <span class="op-rsa-tag">#${c.inboundId} · ${esc(c.inboundRemark)} (${c.inboundPort})</span>
+                        <span class="op-rsa-tag">${esc(c.totalBytes > 0 ? `${fmtBytes(c.usedBytes)} / ${fmtBytes(c.totalBytes)}` : `${fmtBytes(c.usedBytes)} / ∞`)}</span>
+                        ${badge}
+                      </div>
+                    </div>
+                  </label>`;
+                }).join("")}
+            ${listItems.length > slice.length
+              ? `<div class="op-rsa-more"><button type="button" class="op-rsa-btn" id="op-rsa-m-more">${esc(T(`نمایش ۱۰۰ مورد بیشتر (${listItems.length - slice.length})`, `Show 100 more (${listItems.length - slice.length})`))}</button></div>`
+              : ""}
+          </div>
+        </div>
+        <div class="op-rsa-mfoot">
+          <span class="op-rsa-count">${esc(T(`انتخاب‌شده: ${effCnt}`, `Selected: ${effCnt}`))}</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="op-rsa-btn" id="op-rsa-m-cancel">${esc(T("بستن", "Close"))}</button>
+            ${modalState.tab === "assign"
+              ? `<button type="button" class="op-rsa-btn is-primary" id="op-rsa-m-apply" ${effCnt === 0 ? "disabled" : ""}>${esc(T(`انتقال ${effCnt} کلاینت به نماینده`, `Assign ${effCnt} Clients`))}</button>`
+              : `<button type="button" class="op-rsa-btn is-danger" id="op-rsa-m-unassign" ${effCnt === 0 ? "disabled" : ""}>${esc(T(`لغو اختصاص ${effCnt} کلاینت (بدون حذف از Xray)`, `Unassign ${effCnt} Clients`))}</button>`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    bg.querySelector("#op-rsa-m-close")?.addEventListener("click", closeAssignModal);
+    bg.querySelector("#op-rsa-m-cancel")?.addEventListener("click", closeAssignModal);
+    bg.querySelector("#op-rsa-tab-assign")?.addEventListener("click", () => { modalState.tab = "assign"; modalState.selected.clear(); modalState.assignAll = false; renderAssignModal(); });
+    bg.querySelector("#op-rsa-tab-owned")?.addEventListener("click", () => { modalState.tab = "owned"; modalState.selected.clear(); modalState.assignAll = false; renderAssignModal(); });
+    bg.querySelector("#op-rsa-m-inbs")?.addEventListener("change", (e) => {
+      const i = e.target.closest("input[type=checkbox]");
+      if (!i) return;
+      if (i.checked) modalState.inbIds.add(Number(i.value)); else modalState.inbIds.delete(Number(i.value));
+      modalState.limit = 100;
+      renderAssignModal();
+    });
+    bg.querySelector("#op-rsa-m-all")?.addEventListener("change", (e) => { modalState.assignAll = !!e.target.checked; renderAssignModal(); });
+    bg.querySelector("#op-rsa-m-reassign")?.addEventListener("change", (e) => { modalState.reassign = !!e.target.checked; renderAssignModal(); });
+    bg.querySelector("#op-rsa-m-selfilt")?.addEventListener("click", () => { modalState.assignAll = false; listItems.forEach((c) => modalState.selected.add(clientKey(c))); renderAssignModal(); });
+    bg.querySelector("#op-rsa-m-clear")?.addEventListener("click", () => { modalState.assignAll = false; modalState.selected.clear(); renderAssignModal(); });
+    bg.querySelector("#op-rsa-m-more")?.addEventListener("click", () => { modalState.limit += 100; renderAssignModal(); });
+    const sInp = bg.querySelector("#op-rsa-m-search");
+    sInp?.addEventListener("input", (e) => {
+      modalState.search = e.target.value;
+      const pos = e.target.selectionStart;
+      renderAssignModal();
+      const nx = document.querySelector("#op-rsa-m-search");
+      if (nx) { nx.focus(); try { nx.setSelectionRange(pos, pos); } catch (_) {} }
+    });
+    bg.querySelector("#op-rsa-m-list")?.addEventListener("change", (e) => {
+      const i = e.target.closest("input[data-k]");
+      if (!i) return;
+      const k = i.getAttribute("data-k");
+      if (i.checked) modalState.selected.add(k); else modalState.selected.delete(k);
+      renderAssignModal();
+    });
+
+    const sendUpdate = async (bodyObj, btnEl) => {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch(basePath() + "/reseller-api/admin/update", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyObj),
+        });
+        const j = await res.json();
+        if (!j.ok) {
+          showToast(j.error || T("خطا در انجام عملیات", "Operation failed"), true);
+          if (btnEl) btnEl.disabled = false;
+          return;
+        }
+        const cntA = Number(j.assignedCount || 0);
+        const cntS = Number(j.skippedCount || 0);
+        const cntU = Number(j.unassignedCount || 0);
+        if (bodyObj.unassignClients) {
+          showToast(T(`✓ اختصاص ${cntU} کلاینت لغو شد.`, `✓ Unassigned ${cntU} clients.`), cntU === 0);
+        } else if (cntA > 0) {
+          showToast(T(`✓ ${cntA} کلاینت با موفقیت به نماینده منتقل شد.`, `✓ Assigned ${cntA} clients successfully.`), false);
+        } else if (cntS > 0) {
+          showToast(T(`⚠ ${cntS} کلاینت متعلق به نماینده دیگر بود؛ تیک «شامل کلاینت‌های سایر نمایندگان» را بزنید.`, `⚠ ${cntS} clients belong to another reseller.`), true);
+        } else {
+          showToast(T("⚠ کلاینتی منتقل نشد (پاسخ سرور: " + (j.message || j.error || "0") + ")", "⚠ No clients assigned."), true);
+        }
+        closeAssignModal();
+        // Refresh reseller overview in the native page
+        const ovRes = await fetch(basePath() + "/reseller-api/admin/overview", { credentials: "include" });
+        const ovJson = await ovRes.json();
+        if (ovJson && ovJson.ok) overviewCache = ovJson;
+        const syncBtn = document.querySelector("#op-rs-refresh, #op-rs-sync-btn, .op-rs-page-shell button[title*='Refresh'], .op-rs-page-shell button[title*='بروزرسانی']");
+        if (syncBtn) syncBtn.click();
+        else {
+          const tabList = document.querySelector(".op-rs-page-shell .op-ot-tab");
+          if (tabList) tabList.click();
+        }
+      } catch (err) {
+        showToast(String(err), true);
+        if (btnEl) btnEl.disabled = false;
+      }
+    };
+
+    bg.querySelector("#op-rsa-m-apply")?.addEventListener("click", (e) => {
+      const selectedArr = Array.from(modalState.selected).map((k) => {
+        const idx = k.indexOf("::");
+        return { inboundId: Number(k.slice(0, idx)), email: k.slice(idx + 2) };
+      });
+      sendUpdate({
+        id: r.id,
+        inboundIds: inbArr,
+        assignAllClients: modalState.assignAll,
+        assignClients: modalState.assignAll ? [] : selectedArr,
+        reassignExisting: modalState.reassign,
+      }, e.currentTarget);
+    });
+
+    bg.querySelector("#op-rsa-m-unassign")?.addEventListener("click", (e) => {
+      const emails = Array.from(modalState.selected).map((k) => k.slice(k.indexOf("::") + 2));
+      sendUpdate({ id: r.id, unassignClients: emails }, e.currentTarget);
+    });
+  }
+
+  // Fetch interceptor for admin/overview & admin/create
+  if (typeof window.fetch === "function") {
+    const prevFetch = window.fetch.bind(window);
+    window.fetch = async function (input, init) {
+      const urlStr = typeof input === "string" ? input : (input && input.url ? input.url : "");
+
+      // Inject assignClients into admin/create POST body
+      if (/\/reseller-api\/admin\/create(\?|$)/i.test(urlStr)) {
+        try {
+          const nextInit = Object.assign({}, init || {});
+          const rawBody = typeof nextInit.body === "string" ? nextInit.body : null;
+          if (rawBody && (createAssignAll || createSelected.size > 0)) {
+            const parsed = JSON.parse(rawBody);
+            parsed.assignAllClients = !!createAssignAll;
+            parsed.reassignExisting = !!createReassign;
+            parsed.assignClients = createAssignAll ? [] : Array.from(createSelected).map((k) => {
+              const idx = k.indexOf("::");
+              return { inboundId: Number(k.slice(0, idx)), email: k.slice(idx + 2) };
+            });
+            nextInit.body = JSON.stringify(parsed);
+            const resp = await prevFetch(input, nextInit);
+            try {
+              const cloned = resp.clone();
+              const j = await cloned.json();
+              if (j && j.ok) {
+                if (j.assignedCount > 0) {
+                  showToast(T(`✓ نماینده ساخته شد و ${j.assignedCount} کلاینت به آن منتقل شد.`, `✓ Reseller created & ${j.assignedCount} clients assigned.`), false);
+                }
+                createSelected.clear();
+                createAssignAll = false;
+                createSearch = "";
+              }
+            } catch (_) {}
+            return resp;
+          }
+        } catch (_) {}
+      }
+
+      const resp = await prevFetch(input, init);
+
+      // Capture admin/overview data
+      if (/\/reseller-api\/admin\/overview(\?|$)/i.test(urlStr)) {
+        try {
+          const cloned = resp.clone();
+          cloned.json().then((j) => {
+            if (j && j.ok) {
+              overviewCache = j;
+              setTimeout(() => { renderCreateAssignBox(); attachCardButtons(); }, 60);
+            }
+          }).catch(() => {});
+        } catch (_) {}
+      }
+
+      return resp;
+    };
+  }
+
+  // DOM observer for Admin Reseller page
+  let raf = 0;
+  let fetchedFallback = false;
+  function tick() {
+    raf = 0;
+    const page = document.querySelector("#op-rs-native-page, .op-rs-page-shell");
+    if (!page) return;
+    if (!overviewCache && !fetchedFallback) {
+      fetchedFallback = true;
+      fetch(basePath() + "/reseller-api/admin/overview", { credentials: "include" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j && j.ok) {
+            overviewCache = j;
+            renderCreateAssignBox();
+            attachCardButtons();
+          } else {
+            fetchedFallback = false;
+          }
+        })
+        .catch(() => { fetchedFallback = false; });
+    }
+    if (document.querySelector("#op-rs-new-inbs") && !document.getElementById("op-rs-assign-box")) {
+      renderCreateAssignBox();
+    }
+    attachCardButtons();
+  }
+  const obs = new MutationObserver(() => {
+    if (!raf) raf = requestAnimationFrame(tick);
+  });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(tick, 300);
+})();
+/* OP_RS_ASSIGN_UI_END */
+
+})();
+/* OP_STANDALONE_RESELLER_GUARD_END */
