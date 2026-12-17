@@ -6,7 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p /usr/local/over-panel /usr/local/bin
 install -m 644 "$SCRIPT_DIR/ov_online_badge.js" /usr/local/over-panel/ov_online_badge.js
 install -m 755 "$SCRIPT_DIR/overpanel-online-api.py" /usr/local/bin/overpanel-online-api.py
-printf "v1.3.0\n" > /usr/local/over-panel/VERSION
+install -m 755 "$SCRIPT_DIR/overpanel-online-api.py" /usr/local/over-panel/overpanel-online-api.py
+printf "v1.5.0\n" > /usr/local/over-panel/VERSION
 
 if [ -f "$SCRIPT_DIR/overpanel-online-api.service" ]; then
   install -m 644 "$SCRIPT_DIR/overpanel-online-api.service" /etc/systemd/system/overpanel-online-api.service
@@ -35,5 +36,5 @@ fi
 
 systemctl restart overpanel-online-api.service
 sleep 2
-nginx -t && systemctl reload nginx
-echo "OVER_PANEL_V130_APPLIED_OK"
+if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then systemctl reload nginx || true; fi
+echo "OVER_PANEL_V150_APPLIED_OK"
