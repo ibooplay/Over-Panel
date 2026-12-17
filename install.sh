@@ -92,18 +92,15 @@ echo -e "${GREEN}Arch: ${GO_ARCH}${PLAIN}"
 echo -e "${CYAN}Running...${PLAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
-op_wait_apt() {
-  local _w=0
-  while pgrep -x apt-get >/dev/null 2>&1 || pgrep -x dpkg >/dev/null 2>&1 || pgrep -x unattended-upgr >/dev/null 2>&1; do
-    (( _w >= 90 )) && break
-    sleep 2
-    _w=$((_w + 2))
-  done
-}
-op_wait_apt
-DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update -qq || true
-op_wait_apt
-DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client ethtool >/dev/null 2>&1 || true
+_NEED_PKGS=0
+for _cmd in curl tar gzip unzip socat openssl crontab python3 sqlite3 sshpass ssh ethtool; do
+  command -v "$_cmd" >/dev/null 2>&1 || { _NEED_PKGS=1; break; }
+done
+if [[ "$_NEED_PKGS" -eq 1 ]] && command -v apt-get >/dev/null 2>&1; then
+  echo -e "${CYAN}Installing required packages...${PLAIN}"
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 update -qq >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client ethtool >/dev/null 2>&1 || true
+fi
 
 REQ_TAG="${1:-}"
 if [[ -n "$REQ_TAG" ]]; then
@@ -509,7 +506,7 @@ _op_get "overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" 
 [[ -s "${OP_DIR}/overpanel-online-api.py" ]] && install -m 755 "${OP_DIR}/overpanel-online-api.py" /usr/local/bin/overpanel-online-api.py
 [[ -s "${OP_DIR}/overpanel-online-api.service" ]] && cp -f "${OP_DIR}/overpanel-online-api.service" /etc/systemd/system/overpanel-online-api.service
 chmod 755 "${OP_DIR}/overpanel-reseller.py" 2>/dev/null || true
-command -v nginx >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && { declare -f op_wait_apt >/dev/null 2>&1 && op_wait_apt || true; } && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update -qq && { declare -f op_wait_apt >/dev/null 2>&1 && op_wait_apt || true; } && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y -qq nginx python3; } >/dev/null 2>&1 || true
+command -v nginx >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 install -y -qq nginx python3; } >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable --now nginx >/dev/null 2>&1 || true
 systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
