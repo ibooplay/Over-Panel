@@ -1073,6 +1073,12 @@ html[data-theme="ivory"] .qr-tag.sec{color:#6d28d9}
 }
 html[data-theme="ivory"] .qr-m-foot{background:rgba(15,23,42,.03);color:var(--acc)}
 .qr-m-foot img{width:20px;height:20px;border-radius:6px;object-fit:contain}
+/* OV_QR_SCROLL_FIX_START */
+.qr-modal{max-height:92vh;max-height:92dvh}
+.qr-m-head,.qr-m-foot{flex-shrink:0}
+.qr-m-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.qr-m-body>*,.qr-cfg-box,.qr-stage-card{flex-shrink:0}
+/* OV_QR_SCROLL_FIX_END */
 
 
 
@@ -1352,6 +1358,27 @@ html[data-theme="ivory"] .add-m-foot{background:rgba(15,23,42,.03)}
   .st-tabs button{flex-shrink:0}
   #st-appearance .card{padding:14px 12px !important;overflow:hidden}
 }
+
+
+/* OV_RESELLER_UI_FIX_START */
+#pg-clients[data-cl-view="table"] #clCardsGrid{display:none !important}
+#pg-clients[data-cl-view="table"] #clTableCard{display:block !important}
+#pg-clients[data-cl-view="table"] #clTableFoot{display:flex !important}
+#pg-clients[data-cl-view="cards"] #clTableCard,
+#pg-clients[data-cl-view="cards"] #clTableFoot{display:none !important}
+#pg-clients[data-cl-view="cards"] #clCardsGrid{display:grid !important}
+
+.qr-sub-box{flex-shrink:0}
+.qr-sub-bar .qr-acc-chev{transform:rotate(-90deg)}
+.qr-sub-bar.is-open .qr-acc-chev{transform:rotate(0deg)}
+.qr-sub-bar-title{font-size:12.5px;font-weight:800;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qr-tag.sub{background:rgba(52,211,153,.18);border:1px solid rgba(52,211,153,.42);color:#4ade80}
+html[data-theme="ivory"] .qr-tag.sub{color:#047857;background:rgba(16,185,129,.12)}
+.qr-sub-body{padding:10px 12px 12px;border-top:1px dashed var(--bd)}
+.qr-sub-body .qr-sub-tabs{margin-top:0}
+.qr-sub-body .qr-stage-card{margin-top:10px;background:rgba(0,0,0,.18)}
+html[data-theme="ivory"] .qr-sub-body .qr-stage-card{background:rgba(15,23,42,.03)}
+/* OV_RESELLER_UI_FIX_END */
 
 </style>
 </head>
@@ -1737,7 +1764,7 @@ html[data-theme="ivory"] .add-m-foot{background:rgba(15,23,42,.03)}
     </section>
 
     <!-- ================= PAGE 2: CLIENTS ================= -->
-    <section class="page-pane" id="pg-clients">
+    <section class="page-pane" id="pg-clients" data-cl-view="table">
       <!-- Top 6-Card Frosted Glass KPI Status Strip (Exact Main Panel Match) -->
       <div class="cl-kpi-strip" id="clKpiStrip">
         <button type="button" class="cl-kpi active" data-f="all" onclick="setClientFilter('all')">
@@ -2486,15 +2513,21 @@ html[data-theme="ivory"] .add-m-foot{background:rgba(15,23,42,.03)}
 
     <div class="qr-m-body">
       <!-- Section 1: Subscription Info Accordion -->
-      <div>
-        <button type="button" class="qr-acc-head is-open" id="qrSubAccBtn" onclick="toggleQrAcc('sub')">
-          <span data-t="qrSubInfoTitle">اطلاعات سابسکریپشن</span>
-          <span class="qr-acc-chev">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
-          </span>
-        </button>
+      <div class="qr-cfg-box qr-sub-box">
+        <div class="qr-cfg-bar qr-sub-bar is-open" id="qrSubAccBtn" role="button" tabindex="0" onclick="toggleQrAcc('sub')">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+            <span class="qr-acc-chev">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
+            <span class="qr-tag sub">SUB</span>
+            <span class="qr-sub-bar-title" data-t="qrSubInfoTitle">اطلاعات سابسکریپشن</span>
+          </div>
+          <button type="button" class="qr-sm-ico" onclick="event.stopPropagation();copyActiveQrSub()" title="کپی لینک اشتراک">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+        </div>
 
-        <div id="qrSubAccBody">
+        <div class="qr-sub-body" id="qrSubAccBody">
           <div class="qr-sub-tabs">
             <button type="button" class="qr-sub-tab active" id="qrTabStd" onclick="setQrSubMode('standard')" data-t="qrTabStd">استاندارد</button>
             <button type="button" class="qr-sub-tab" id="qrTabHapp" onclick="setQrSubMode('happ')">
@@ -3481,20 +3514,47 @@ function fmtExpPill(c){
   return `<span class="exp-pill ${days <= 3 ? 'bad' : ''}">${txt}</span>`;
 }
 
+function syncSelectButtons(){
+  const n = CL_SELECTED.size;
+  const allChk = $("clChkAll");
+  const boxes = Array.from(document.querySelectorAll("#clTableBody .cl-row-chk"));
+  if (allChk) {
+    const checkedBoxes = boxes.filter(b => b.checked).length;
+    allChk.checked = boxes.length > 0 && checkedBoxes === boxes.length;
+    allChk.indeterminate = checkedBoxes > 0 && checkedBoxes < boxes.length;
+  }
+  const delBtn = document.querySelector("#opRsDeleteAllBtn, .op-rs-delall-btn");
+  if (delBtn) {
+    delBtn.style.display = n > 0 ? "inline-flex" : "none";
+    delBtn.textContent = LANG === "fa" ? `🗑 حذف انتخاب‌شده (${n})` : `🗑 Delete Selected (${n})`;
+  }
+  const selBtn = document.getElementById("opRsSelectAllPagesBtn");
+  if (selBtn) {
+    const list = typeof getFilteredClients === "function" ? getFilteredClients() : (PORTAL_DATA?.clients || []);
+    const allSel = list.length > 0 && list.every(c => CL_SELECTED.has(c.email));
+    selBtn.classList.toggle("is-active", allSel);
+    selBtn.textContent = allSel
+      ? (LANG === "fa" ? `✕ لغو انتخاب (${n})` : `✕ Unselect (${n})`)
+      : (LANG === "fa" ? "☑ انتخاب همه" : "☑ Select All");
+  }
+}
+
 function syncBulkBar(){
   const bar = $("clBulkBar");
   const n = CL_SELECTED.size;
-  if (!bar) return;
-  bar.classList.toggle("open", n > 0);
-  $("clBulkCnt").textContent = LANG === "fa" ? (n + " کلاینت انتخاب شده") : (n + " clients selected");
+  if (bar) {
+    bar.classList.toggle("open", n > 0);
+    if ($("clBulkCnt")) $("clBulkCnt").textContent = LANG === "fa" ? (n + " کلاینت انتخاب شده") : (n + " clients selected");
+  }
+  syncSelectButtons();
 }
 
 function toggleRowSelect(email, checked){
   if (checked) CL_SELECTED.add(email);
   else CL_SELECTED.delete(email);
-  syncBulkBar();
   const tr = document.querySelector(`tr[data-email="${CSS.escape(email)}"]`);
   if (tr) tr.classList.toggle("is-selected", checked);
+  syncBulkBar();
 }
 
 function toggleSelectAll(checked){
@@ -3513,7 +3573,7 @@ function toggleSelectAll(checked){
 function clearSelection(){
   CL_SELECTED.clear();
   const allChk = $("clChkAll");
-  if (allChk) allChk.checked = false;
+  if (allChk) { allChk.checked = false; allChk.indeterminate = false; }
   renderClients();
 }
 
@@ -3554,6 +3614,7 @@ function renderClients(){
   $("clTableCard").style.display = CL_VIEW === "table" ? "block" : "none";
   $("clTableFoot").style.display = CL_VIEW === "table" ? "flex" : "none";
   $("clCardsGrid").style.display = CL_VIEW === "cards" ? "grid" : "none";
+  if ($("pg-clients")) $("pg-clients").setAttribute("data-cl-view", CL_VIEW === "cards" ? "cards" : "table");
   $("vBtnCards").classList.toggle("active", CL_VIEW === "cards");
   $("vBtnTable").classList.toggle("active", CL_VIEW === "table");
   $("clFilterBtn").classList.toggle("is-active", CL_INB_FILTER !== "all" || CL_SORT !== "newest");
@@ -3671,6 +3732,7 @@ function renderClients(){
       </div>
     </div>`;
   }).join("");
+  syncSelectButtons();
 }
 
 let ADD_SELECTED_INBS = new Set();
@@ -5815,22 +5877,26 @@ html, body {
         delAllBtn.type = "button";
         delAllBtn.className = "op-rs-delall-btn";
         delAllBtn.addEventListener("click", async () => {
-          const cnt = (typeof PORTAL_DATA !== "undefined" && PORTAL_DATA && Array.isArray(PORTAL_DATA.clients))
-            ? PORTAL_DATA.clients.length : 0;
-          if (!cnt) { notify(T("کلاینتی برای حذف وجود ندارد.", "No clients to delete.")); return; }
-          const ok1 = confirm(T(
-            `آیا مطمئن هستید می‌خواهید هر ${cnt} کلاینت خود را برای همیشه حذف کنید؟ این عملیات غیرقابل بازگشت است.`,
-            `Are you sure you want to permanently delete ALL ${cnt} clients? This cannot be undone.`
+          if (typeof CL_SELECTED === "undefined" || !CL_SELECTED || CL_SELECTED.size === 0) {
+            if (typeof syncBulkBar === "function") syncBulkBar();
+            return;
+          }
+          const emails = Array.from(CL_SELECTED);
+          const ok = confirm(T(
+            `آیا از حذف ${emails.length} کلاینت انتخاب‌شده مطمئن هستید؟`,
+            `Delete ${emails.length} selected client(s)?`
           ));
-          if (!ok1) return;
-          delAllBtn.disabled = true;
+          if (!ok) return;
           const oldTxt = delAllBtn.textContent;
+          delAllBtn.disabled = true;
           delAllBtn.textContent = T("در حال حذف...", "Deleting...");
           try {
-            const j = await postDelete({ deleteAll: true });
+            const j = emails.length === 1 && typeof req === "function"
+              ? await req("portal/client/delete", "POST", { email: emails[0] })
+              : await postDelete({ emails });
             if (j && j.ok) {
-              if (typeof CL_SELECTED !== "undefined" && CL_SELECTED && typeof CL_SELECTED.clear === "function") CL_SELECTED.clear();
-              notify(T(`✓ ${j.deleted || cnt} کلاینت با موفقیت حذف شد.`, `✓ ${j.deleted || cnt} clients deleted.`));
+              CL_SELECTED.clear();
+              notify(T(`✓ ${j.deleted || emails.length} کلاینت با موفقیت حذف شد.`, `✓ ${j.deleted || emails.length} client(s) deleted.`));
               if (typeof loadPortal === "function") await loadPortal();
             } else {
               notify((j && j.error) || T("خطا در حذف کلاینت‌ها", "Delete failed"));
@@ -5840,14 +5906,15 @@ html, body {
           } finally {
             delAllBtn.disabled = false;
             delAllBtn.textContent = oldTxt;
+            if (typeof syncBulkBar === "function") syncBulkBar();
           }
         });
         tbRight.appendChild(delAllBtn);
       }
-      delAllBtn.style.display = totalClients > 0 ? "inline-flex" : "none";
-      delAllBtn.textContent = T(`🗑 پاک کردن همه (${totalClients})`, `🗑 Delete All (${totalClients})`);
-
-      let selAllBtn = document.getElementById("opRsSelectAllPagesBtn");
+      const selCount = (typeof CL_SELECTED !== "undefined" && CL_SELECTED) ? CL_SELECTED.size : 0;
+      delAllBtn.style.display = selCount > 0 ? "inline-flex" : "none";
+      delAllBtn.textContent = T(`🗑 حذف انتخاب‌شده (${selCount})`, `🗑 Delete Selected (${selCount})`);
+let selAllBtn = document.getElementById("opRsSelectAllPagesBtn");
       if (!selAllBtn) {
         selAllBtn = document.createElement("button");
         selAllBtn.id = "opRsSelectAllPagesBtn";
@@ -5869,7 +5936,12 @@ html, body {
         tbRight.insertBefore(selAllBtn, delAllBtn);
       }
       selAllBtn.style.display = totalClients > 0 ? "inline-flex" : "none";
-      selAllBtn.textContent = T("☑ انتخاب همه", "☑ Select All");
+      const _selList = typeof getFilteredClients === "function" ? getFilteredClients() : ((typeof PORTAL_DATA !== "undefined" && PORTAL_DATA && PORTAL_DATA.clients) || []);
+      const _allPicked = _selList.length > 0 && typeof CL_SELECTED !== "undefined" && _selList.every((c) => CL_SELECTED.has(c.email));
+      selAllBtn.classList.toggle("is-active", _allPicked);
+      selAllBtn.textContent = _allPicked
+        ? T(`✕ لغو انتخاب (${CL_SELECTED.size})`, `✕ Unselect (${CL_SELECTED.size})`)
+        : T("☑ انتخاب همه", "☑ Select All");
     }
 
     // Upgrade existing bulk delete button to use single fast batch API call

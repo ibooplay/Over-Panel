@@ -259,7 +259,7 @@ legacy_version() {
     echo -e "${yellow}Available releases:${plain}"
     curl -fsSL "https://github.com/ibooplay/Over-Panel/releases.atom" 2>/dev/null \
       | grep -oE 'releases/tag/[^"<]+' | sed 's|releases/tag/|  - |' | awk '!seen[$0]++' | head -n 12 \
-      || echo "  (e.g. v1.3.0, v1.2.0, v1.0.0)"
+      || echo "  (e.g. v1.5.0, v1.4.0, v1.3.0)"
     echo -n "Enter the panel version (like 1.2.0 or v1.2.0): "
     read -r tag_version
 

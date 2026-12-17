@@ -363,6 +363,20 @@ def build_nginx_conf(cfg, wg_sids):
         add_header Cache-Control "no-store" always;
     }}
 
+    # === OP_OPENAPI_NGX_START ===
+    location = /__ov_openapi.json {{
+        alias /usr/local/over-panel/dist/openapi.json;
+        default_type application/json;
+        add_header Cache-Control "no-cache, must-revalidate" always;
+    }}
+
+    location = /panel/api/openapi.json {{
+        alias /usr/local/over-panel/dist/openapi.json;
+        default_type application/json;
+        add_header Cache-Control "no-cache, must-revalidate" always;
+    }}
+    # === OP_OPENAPI_NGX_END ===
+
     location = /__ov_badge.js {{
         alias {JS_PATH};
         default_type application/javascript;
@@ -398,6 +412,20 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 120s;
 {ssl_proxy}    }}
 
+    # === OP_RESELLER_CLEAN_NGX_START ===
+    location ~* ^(/[^/]+)?/reseller(/.*)?$ {{
+        proxy_pass http://127.0.0.1:{panel_port};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $ov_conn_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }}
+    # === OP_RESELLER_CLEAN_NGX_END ===
+
     location / {{
         proxy_pass {scheme}://{listen}:{port};
         proxy_http_version 1.1;
@@ -411,7 +439,7 @@ def build_nginx_conf(cfg, wg_sids):
         proxy_read_timeout 300s;
 {ssl_proxy}
         sub_filter_once on;
-        sub_filter '</body>' '<script src="/__ov_badge.js?v=v1.4.0-1797359542"></script></body>';
+        sub_filter '</body>' '<script src="/__ov_badge.js?v=v1.5.0-1797466402"></script></body>';
     }}
 }}
 """
@@ -1248,6 +1276,44 @@ def _ov_build_ep_links_for_email(email):
                 })
     return results
 
+# === OV_TM_ENSURE_START ===
+def _ov_tm_ensure_tables(con):
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS ov_traffic_multipliers (
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            multiplier REAL NOT NULL DEFAULT 1.0,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (target_type, target_id)
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS ov_client_multipliers (
+            email TEXT PRIMARY KEY,
+            multiplier REAL NOT NULL DEFAULT 1.0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+def _ov_tm_live_web_cfg():
+    import sqlite3 as _s
+    wb, wp = "", 0
+    try:
+        c = _s.connect("/etc/over-panel/over-panel.db", timeout=5.0)
+        for k, v in c.execute("SELECT key, value FROM settings WHERE key IN ('webBasePath', 'webPort')"):
+            if k == "webBasePath":
+                wb = str(v or "").strip("/")
+            elif k == "webPort":
+                try:
+                    wp = int(str(v or "0").strip())
+                except Exception:
+                    wp = 0
+        c.close()
+    except Exception:
+        pass
+    return wb, wp
+# === OV_TM_ENSURE_END ===
+
 def _ov_tm_read_state():
     import sqlite3 as _ov_sql
     con = _ov_sql.connect("/etc/over-panel/over-panel.db", timeout=15.0)
@@ -1395,6 +1461,176 @@ def _ov_tm_handle_request(handler, method):
     except Exception as e:
         return _ov_tm_json_reply(handler, 400, {"ok": False, "error": str(e)})
 # === OP_V43_TM_API_END ===
+# === OV_TM_WORKER_START ===
+_OV_TM_WORKER_STARTED = False
+_OV_TM_FRAC = {}
+
+def _ov_tm_ensure_watermarks(con):
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS ov_tm_watermarks (
+            ct_id INTEGER PRIMARY KEY,
+            last_up INTEGER NOT NULL DEFAULT 0,
+            last_down INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+def _ov_tm_tick():
+    import sqlite3 as _s, time as _t
+    db = "/etc/over-panel/over-panel.db"
+    con = _s.connect(db, timeout=15.0, isolation_level=None)
+    try:
+        con.execute("PRAGMA busy_timeout = 15000;")
+        _ov_tm_ensure_tables(con)
+        _ov_tm_ensure_watermarks(con)
+
+        inb_mult = {}
+        node_mult = {}
+        for tt, tid, mv in con.execute("SELECT target_type, target_id, multiplier FROM ov_traffic_multipliers"):
+            try:
+                f = float(mv)
+                if tt == "inbound":
+                    inb_mult[int(tid)] = f
+                elif tt == "node":
+                    node_mult[int(tid)] = f
+            except Exception:
+                pass
+
+        cli_mult = {}
+        for em, mv in con.execute("SELECT email, multiplier FROM ov_client_multipliers"):
+            if em:
+                try:
+                    cli_mult[str(em)] = float(mv)
+                except Exception:
+                    pass
+
+        inb_node = {}
+        for iid, nid in con.execute("SELECT id, COALESCE(node_id, 0) FROM inbounds"):
+            inb_node[int(iid)] = int(nid or 0)
+
+        wms = {}
+        for cid, lu, ld in con.execute("SELECT ct_id, last_up, last_down FROM ov_tm_watermarks"):
+            wms[int(cid)] = (int(lu or 0), int(ld or 0))
+
+        rows = con.execute("SELECT id, inbound_id, email, COALESCE(up, 0), COALESCE(down, 0) FROM client_traffics").fetchall()
+        needs_write = False
+        for cid, iid, em, cu, cd in rows:
+            cid = int(cid); cu = int(cu); cd = int(cd)
+            prev = wms.get(cid)
+            if prev is None or prev[0] != cu or prev[1] != cd:
+                needs_write = True
+                break
+        if not needs_write:
+            return
+
+        now = int(_t.time())
+        con.execute("BEGIN IMMEDIATE")
+        rows = con.execute("SELECT id, inbound_id, email, COALESCE(up, 0), COALESCE(down, 0) FROM client_traffics").fetchall()
+        wms = {int(c): (int(u or 0), int(d or 0)) for c, u, d in con.execute("SELECT ct_id, last_up, last_down FROM ov_tm_watermarks")}
+
+        for cid, iid, em, cu, cd in rows:
+            cid = int(cid); iid = int(iid or 0); em = str(em or ""); cu = int(cu); cd = int(cd)
+            prev = wms.get(cid)
+            if prev is None:
+                con.execute(
+                    "INSERT OR REPLACE INTO ov_tm_watermarks (ct_id, last_up, last_down, updated_at) VALUES (?, ?, ?, ?)",
+                    (cid, cu, cd, now)
+                )
+                continue
+
+            lu, ld = prev
+            if cu == lu and cd == ld:
+                continue
+
+            if cu < lu or cd < ld:
+                _OV_TM_FRAC.pop(cid, None)
+                con.execute(
+                    "UPDATE ov_tm_watermarks SET last_up = ?, last_down = ?, updated_at = ? WHERE ct_id = ?",
+                    (cu, cd, now, cid)
+                )
+                continue
+
+            du = cu - lu
+            dd = cd - ld
+
+            m = 1.0
+            if em in cli_mult and abs(cli_mult[em] - 1.0) > 0.0001:
+                m = cli_mult[em]
+            elif iid in inb_mult and abs(inb_mult[iid] - 1.0) > 0.0001:
+                m = inb_mult[iid]
+            else:
+                nid = inb_node.get(iid, 0)
+                if nid > 0 and nid in node_mult and abs(node_mult[nid] - 1.0) > 0.0001:
+                    m = node_mult[nid]
+
+            if abs(m - 1.0) <= 0.0001:
+                con.execute(
+                    "UPDATE ov_tm_watermarks SET last_up = ?, last_down = ?, updated_at = ? WHERE ct_id = ?",
+                    (cu, cd, now, cid)
+                )
+                continue
+
+            fu, fd = _OV_TM_FRAC.get(cid, (0.0, 0.0))
+            raw_eu = du * (m - 1.0) + fu
+            raw_ed = dd * (m - 1.0) + fd
+            eu = int(raw_eu)
+            ed = int(raw_ed)
+            _OV_TM_FRAC[cid] = (raw_eu - eu, raw_ed - ed)
+
+            new_up = max(0, cu + eu)
+            new_down = max(0, cd + ed)
+            app_u = new_up - cu
+            app_d = new_down - cd
+
+            if app_u != 0 or app_d != 0:
+                con.execute(
+                    "UPDATE client_traffics SET up = ?, down = ? WHERE id = ?",
+                    (new_up, new_down, cid)
+                )
+                if iid > 0:
+                    con.execute(
+                        "UPDATE inbounds SET up = MAX(0, COALESCE(up, 0) + ?), down = MAX(0, COALESCE(down, 0) + ?) WHERE id = ?",
+                        (app_u, app_d, iid)
+                    )
+                if em:
+                    con.execute(
+                        "UPDATE client_global_traffics SET up = MAX(0, COALESCE(up, 0) + ?), down = MAX(0, COALESCE(down, 0) + ?), updated_at = ? WHERE email = ?",
+                        (app_u, app_d, now, em)
+                    )
+
+            con.execute(
+                "UPDATE ov_tm_watermarks SET last_up = ?, last_down = ?, updated_at = ? WHERE ct_id = ?",
+                (new_up, new_down, now, cid)
+            )
+
+        con.execute("COMMIT")
+    except Exception:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+    finally:
+        con.close()
+
+def _ov_tm_worker_loop():
+    import time as _t
+    _t.sleep(2.0)
+    while True:
+        try:
+            _ov_tm_tick()
+        except Exception:
+            pass
+        _t.sleep(4.0)
+
+def _ov_tm_start_worker():
+    global _OV_TM_WORKER_STARTED
+    if _OV_TM_WORKER_STARTED:
+        return
+    _OV_TM_WORKER_STARTED = True
+    import threading as _th
+    _th.Thread(target=_ov_tm_worker_loop, name="ov-tm-worker", daemon=True).start()
+# === OV_TM_WORKER_END ===
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1629,4 +1865,5 @@ if __name__ == "__main__":
     threading.Thread(target=sync_loop, daemon=True).start()
     threading.Thread(target=wg_meter_loop, daemon=True).start()
     _ov_v65_start_ep_port_watcher()
+    _ov_tm_start_worker()
     ThreadingHTTPServer(("127.0.0.1", API_PORT), Handler).serve_forever()
