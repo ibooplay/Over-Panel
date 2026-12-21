@@ -12368,3 +12368,132 @@
 
 })();
 /* OP_STANDALONE_RESELLER_GUARD_END */
+
+/* OP_V151_ROUTE_RECOVER
+   Custom pages (/panel/over-tun, /panel/resellers, /panel/settings/sales-bot, ...) are drawn by script and are
+   unknown to the panel's router. A hard refresh (or Back/Forward) onto one of those URLs made the router render
+   "Unexpected Application Error / 404 Not Found" and the page could only be left with the Back button.
+   Fix: rebuild the normal layout on the panel home first, then put the custom URL back so the panel opens its page.
+   Also keeps only the native page that belongs to the current URL visible (no stacked pages). */
+(function () {
+  "use strict";
+  if (window.__OP_V151_ROUTE_RECOVER__) return;
+  window.__OP_V151_ROUTE_RECOVER__ = true;
+
+  var CUSTOM = /\/panel\/(resellers|settings\/sales-bot|over-tun|sub-customizer|domains-branding|smart-direct|support)\/?$/i;
+  var NATIVE_BY_PATH = [
+    [/\/panel\/resellers\/?$/i, "op-rs-native-page"],
+    [/\/panel\/settings\/sales-bot\/?$/i, "op-sb-native-page"],
+    [/\/panel\/over-tun\/?$/i, "op-ot-native-page"],
+    [/\/panel\/(sub-customizer|domains-branding)\/?$/i, "op-dom-native-page"],
+    [/\/panel\/smart-direct\/?$/i, "op-dir-native-page"],
+    [/\/panel\/support\/?$/i, "op-sup-native-page"]
+  ];
+  var NATIVE_ID = /^op-[a-z]{1,6}-native-page$/;
+
+  function isRouterError() {
+    var hs = document.getElementsByTagName("h2");
+    for (var i = 0; i < hs.length; i++) {
+      if (/Unexpected Application Error/i.test(hs[i].textContent || "")) return true;
+    }
+    return false;
+  }
+
+  function layoutReady() {
+    return !!(document.querySelector("aside.ant-layout-sider, button.drawer-handle") &&
+      document.querySelector("main.ant-layout-content, .ant-layout-content, main"));
+  }
+
+  function nudge() {
+    try {
+      var d = document.createElement("div");
+      d.style.display = "none";
+      d.setAttribute("data-op-nudge", "1");
+      document.body.appendChild(d);
+      setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 30);
+    } catch (e) {}
+  }
+
+  var busy = false, attempts = [];
+
+  function recover() {
+    if (busy) return;
+    var path = location.pathname || "";
+    if (!CUSTOM.test(path) || !isRouterError()) return;
+
+    var now = Date.now();
+    attempts = attempts.filter(function (t) { return now - t < 20000; });
+    var home = path.replace(/\/panel\/.*$/i, "/panel/");
+    if (attempts.length >= 3) { location.replace(home); return; }
+    attempts.push(now);
+
+    busy = true;
+    var intended = path + (location.search || "") + (location.hash || "");
+    try {
+      history.replaceState(history.state, "", home);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    } catch (e) { busy = false; return; }
+
+    var t0 = Date.now();
+    var iv = setInterval(function () {
+      var ok = layoutReady() && !isRouterError();
+      var timeout = Date.now() - t0 > 8000;
+      if (!ok && !timeout) return;
+      clearInterval(iv);
+      if (ok) {
+        try { history.replaceState(history.state, "", intended); } catch (e) {}
+        nudge();
+        setTimeout(nudge, 300);
+        setTimeout(reconcileNativePages, 400);
+      } else {
+        location.replace(home);
+      }
+      busy = false;
+    }, 120);
+  }
+
+  function reconcileNativePages() {
+    var path = location.pathname || "", want = null, i;
+    for (i = 0; i < NATIVE_BY_PATH.length; i++) {
+      if (NATIVE_BY_PATH[i][0].test(path)) { want = NATIVE_BY_PATH[i][1]; break; }
+    }
+    var nodes = document.querySelectorAll('[id$="-native-page"]');
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (!NATIVE_ID.test(n.id)) continue;
+      if (n.id === want) {
+        if (n.getAttribute("data-ov-np-hidden") === "1") {
+          n.style.removeProperty("display");
+          n.removeAttribute("data-ov-np-hidden");
+        }
+      } else if (n.getAttribute("data-ov-np-hidden") !== "1") {
+        n.style.setProperty("display", "none", "important");
+        n.setAttribute("data-ov-np-hidden", "1");
+      }
+    }
+  }
+
+  function reconcileSoon() {
+    [0, 60, 250, 800].forEach(function (ms) { setTimeout(function () { try { reconcileNativePages(); } catch (e) {} }, ms); });
+  }
+
+  var until = 0, poll = null;
+  function watch(ms) {
+    until = Date.now() + (ms || 4000);
+    if (poll) return;
+    poll = setInterval(function () {
+      try { recover(); reconcileNativePages(); } catch (e) {}
+      if (Date.now() > until && !busy) { clearInterval(poll); poll = null; }
+    }, 200);
+  }
+
+  var pPush = history.pushState;
+  history.pushState = function () { var r = pPush.apply(this, arguments); reconcileSoon(); watch(3000); return r; };
+  var pRep = history.replaceState;
+  history.replaceState = function () { var r = pRep.apply(this, arguments); reconcileSoon(); return r; };
+  window.addEventListener("popstate", function () { reconcileSoon(); watch(4000); });
+  window.addEventListener("pageshow", function () { watch(12000); });
+  window.addEventListener("load", function () { watch(12000); });
+  document.addEventListener("click", function () { reconcileSoon(); }, true);
+  watch(12000);
+})();
