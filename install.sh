@@ -496,9 +496,9 @@ OP_RAW="https://raw.githubusercontent.com/ibooplay/Over-Panel/main"
 OP_BUST="$(date +%s)"
 mkdir -p "${OP_DIR}/dist"
 _op_get(){ local r="$1" d="$2" m="${3:-}" z="${4:-100}"; if [[ -f "$d" ]] && [[ $(wc -c < "$d" 2>/dev/null || echo 0) -ge "$z" ]] && { [[ -z "$m" ]] || grep -q "$m" "$d" 2>/dev/null; }; then return 0; fi; curl -fsSL --retry 5 "${OP_RAW}/${r}?t=${OP_BUST}" -o "${d}.tmp" && mv -f "${d}.tmp" "$d" || rm -f "${d}.tmp"; }
-_op_get "ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "OP_RS_ASSIGN_UI_START" 100000
+_op_get "ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "OP_V150_LOAD_SYNC_FIX" 100000
 _op_get "overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "has_assign_op" 50000
-_op_get "reseller_portal.html" "${OP_DIR}/reseller_portal.html" "OP_RESELLER_LAYOUT_FIX_START" 100000
+_op_get "reseller_portal.html" "${OP_DIR}/reseller_portal.html" "OP_MOBILE_NAV_FIX_START" 100000
 _op_get "dist/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
 cp -f "${OP_DIR}/dist/openapi.json" "${OP_DIR}/openapi.json" 2>/dev/null || true
 _op_get "overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "OP_RESELLER_CLEAN_NGX_V2" 20000

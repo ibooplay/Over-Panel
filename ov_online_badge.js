@@ -738,6 +738,8 @@
   function cleanupStackedPages() {
     const main = document.querySelector("main") || document.querySelector('[role="main"]') || document.querySelector("#root > div");
     if (!main) return;
+    // OP_V150_LOAD_SYNC_FIX: un-hide wrappers hidden on a previous route, so pages that come back are visible again
+    main.querySelectorAll('[data-ov-stack-hidden="1"]').forEach(el => { el.style.display = ""; el.removeAttribute("data-ov-stack-hidden"); });
     // If multiple large sibling page wrappers are mounted inside <main>, keep only the last active one
     const bigKids = Array.from(main.children).filter(el => {
       if (el.tagName === "HEADER" || el.tagName === "NAV" || el.tagName === "ASIDE") return false;
@@ -747,6 +749,7 @@
     if (bigKids.length > 1) {
       for (let i = 0; i < bigKids.length - 1; i++) {
         bigKids[i].style.display = "none";
+        bigKids[i].setAttribute("data-ov-stack-hidden", "1");
       }
       bigKids[bigKids.length - 1].style.display = "";
     }
@@ -874,6 +877,35 @@
   };
   window.addEventListener("popstate", scheduleLoadSync);
   syncLoadingState();
+
+  /* OP_V150_LOAD_SYNC_FIX: the loading overlay used to be synced only once at load and on Back (popstate),
+     so a refresh that caught the "Loading..." text left the page content hidden until the user pressed Back.
+     Re-sync for a few seconds after load and after every SPA navigation. */
+  let ovPoll = null, ovUntil = 0, ovHard = 0;
+  function startLoadingWatch() {
+    const now = Date.now();
+    ovUntil = now + 6000;
+    ovHard = now + 30000;
+    if (ovPoll) return;
+    ovPoll = setInterval(() => {
+      try { syncLoadingState(); } catch (_) {}
+      const t = Date.now();
+      const hosted = !!document.querySelector(".ov-loading-host");
+      if (t > ovHard) {
+        document.querySelectorAll(".ov-loading-host").forEach(el => el.classList.remove("ov-loading-host"));
+        document.querySelectorAll(".ov-loading-box").forEach(el => el.classList.remove("ov-loading-box"));
+      }
+      if (t > ovHard || (t > ovUntil && !hosted)) { clearInterval(ovPoll); ovPoll = null; }
+    }, 300);
+  }
+  const ovLoadPush = history.pushState;
+  history.pushState = function () { const r = ovLoadPush.apply(this, arguments); startLoadingWatch(); return r; };
+  const ovLoadRep = history.replaceState;
+  history.replaceState = function () { const r = ovLoadRep.apply(this, arguments); startLoadingWatch(); return r; };
+  window.addEventListener("popstate", startLoadingWatch);
+  window.addEventListener("pageshow", startLoadingWatch);
+  window.addEventListener("load", startLoadingWatch);
+  startLoadingWatch();
 })();
 
 /* OV_SIDEBAR_SYNC_START */
@@ -1367,13 +1399,17 @@
     showFullSupportPage();
   }
 
-  function openMobileDrawer() {
+  function openMobileDrawer(tries) {
     const handle = document.querySelector("button.drawer-handle");
     if (handle) {
       handle.click();
       setTimeout(enhanceMobileDrawer, 50);
       setTimeout(enhanceMobileDrawer, 200);
+      return;
     }
+    // OP_V150_LOAD_SYNC_FIX: the native handle can be missing for a moment right after navigation/refresh
+    const n = typeof tries === "number" ? tries : 0;
+    if (n < 8) setTimeout(() => openMobileDrawer(n + 1), 150);
   }
 
   function closeMobileDrawer() {
