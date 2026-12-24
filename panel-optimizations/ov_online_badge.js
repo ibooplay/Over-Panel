@@ -12540,3 +12540,132 @@
   document.addEventListener("click", function () { reconcileSoon(); }, true);
   watch(12000);
 })();
+
+/* OP_V152_FLASH_ORDER
+   1) Refresh / Back onto a script-drawn page (/panel/over-tun, ...) briefly showed the router's
+      "Unexpected Application Error" before OP_V151_ROUTE_RECOVER repaired it. Keep the app hidden (with a small
+      spinner) until the page is really open.
+   2) While the inbounds/clients data loads, the panel appends its toolbar (#op-inb-toolbar / #op-inb-acc-wrap)
+      after React's loading spinner, so it showed at the bottom of the screen and then jumped up. Hide the
+      spinner block that sits in front of the injected toolbar until the real content replaces it. */
+(function () {
+  "use strict";
+  if (window.__OP_V152_FLASH_ORDER__) return;
+  window.__OP_V152_FLASH_ORDER__ = true;
+
+  var CUSTOM = /\/panel\/(resellers|settings\/sales-bot|over-tun|sub-customizer|domains-branding|smart-direct|support)\/?$/i;
+  var NATIVE_BY_PATH = [
+    [/\/panel\/resellers\/?$/i, "op-rs-native-page"],
+    [/\/panel\/settings\/sales-bot\/?$/i, "op-sb-native-page"],
+    [/\/panel\/over-tun\/?$/i, "op-ot-native-page"],
+    [/\/panel\/(sub-customizer|domains-branding)\/?$/i, "op-dom-native-page"],
+    [/\/panel\/smart-direct\/?$/i, "op-dir-native-page"],
+    [/\/panel\/support\/?$/i, "op-sup-native-page"]
+  ];
+  var LOAD_RE = /در حال بارگذاری|loading\.{0,3}|загрузка|加载中|جاري التحميل|yükleniyor/i;
+
+  if (!document.getElementById("ov-flash-order-style")) {
+    var st = document.createElement("style");
+    st.id = "ov-flash-order-style";
+    st.textContent =
+      "html.ov-route-recovering #root{visibility:hidden !important}" +
+      "html.ov-route-recovering body::after{content:'';position:fixed;top:50%;left:50%;width:28px;height:28px;" +
+      "margin:-14px 0 0 -14px;border:3px solid rgba(255,255,255,.14);border-top-color:#d4af37;border-radius:50%;" +
+      "animation:ovrr .8s linear infinite;z-index:2147483000}" +
+      "@keyframes ovrr{to{transform:rotate(360deg)}}";
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  /* ---------- 1) no error flash on custom pages ---------- */
+  var CLS = "ov-route-recovering";
+  var hideTimer = null, hideStart = 0, okCount = 0;
+
+  function isRouterError() {
+    var hs = document.getElementsByTagName("h2");
+    for (var i = 0; i < hs.length; i++) {
+      if (/Unexpected Application Error/i.test(hs[i].textContent || "")) return true;
+    }
+    return false;
+  }
+  function layoutReady() {
+    return !!(document.querySelector("aside.ant-layout-sider, button.drawer-handle") &&
+      document.querySelector("main.ant-layout-content, .ant-layout-content, main"));
+  }
+  function wantedNativeId(path) {
+    for (var i = 0; i < NATIVE_BY_PATH.length; i++) if (NATIVE_BY_PATH[i][0].test(path)) return NATIVE_BY_PATH[i][1];
+    return null;
+  }
+  function pageOpen() {
+    var id = wantedNativeId(location.pathname || "");
+    var el = id && document.getElementById(id);
+    return !!(el && getComputedStyle(el).display !== "none");
+  }
+  function stopHiding() {
+    document.documentElement.classList.remove(CLS);
+    if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
+  }
+  function startHiding() {
+    hideStart = Date.now();
+    okCount = 0;
+    document.documentElement.classList.add(CLS);
+    if (hideTimer) return;
+    hideTimer = setInterval(function () {
+      var done = !isRouterError() && layoutReady() && pageOpen();
+      okCount = done ? okCount + 1 : 0;
+      if (okCount >= 2 || Date.now() - hideStart > 10000 || !CUSTOM.test(location.pathname || "")) stopHiding();
+    }, 100);
+  }
+
+  if (CUSTOM.test(location.pathname || "")) startHiding();
+  window.addEventListener("popstate", function () {
+    if (CUSTOM.test(location.pathname || "")) startHiding();
+  }, true);
+
+  /* ---------- 2) injected toolbar must not sit below the loading spinner ---------- */
+  function isLoaderBlock(c) {
+    if (!c || c.nodeType !== 1) return false;
+    if (/^op-/.test(c.id || "")) return false;
+    if (c.querySelector("table, .ant-table, [id^='op-inb-']")) return false;
+    if ((c.matches && c.matches(".ant-spin, .ant-spin-nested-loading")) || c.querySelector(".ant-spin")) return true;
+    var t = (c.textContent || "").trim();
+    return t.length > 0 && t.length <= 60 && LOAD_RE.test(t);
+  }
+
+  function fixLoadingOrder() {
+    var anchor = document.getElementById("op-inb-toolbar") || document.getElementById("op-inb-acc-wrap");
+    var prev = document.querySelectorAll('[data-ov-spin-hidden="1"]'), i;
+    for (i = 0; i < prev.length; i++) {
+      if (!anchor || prev[i].parentElement !== anchor.parentElement || !isLoaderBlock(prev[i])) {
+        prev[i].style.removeProperty("display");
+        prev[i].removeAttribute("data-ov-spin-hidden");
+      }
+    }
+    if (!anchor || !anchor.parentElement) return;
+    var kids = anchor.parentElement.children;
+    var ai = Array.prototype.indexOf.call(kids, anchor);
+    for (i = 0; i < ai; i++) {
+      var c = kids[i];
+      if (c.getAttribute("data-ov-spin-hidden") === "1") continue;
+      if (isLoaderBlock(c)) {
+        c.style.setProperty("display", "none", "important");
+        c.setAttribute("data-ov-spin-hidden", "1");
+      }
+    }
+  }
+
+  function onMutations() {
+    if (!document.getElementById("op-inb-toolbar") && !document.getElementById("op-inb-acc-wrap") &&
+        !document.querySelector('[data-ov-spin-hidden="1"]')) return;
+    try { fixLoadingOrder(); } catch (e) {}
+  }
+
+  function startObserver() {
+    var root = document.getElementById("root") || document.body;
+    if (!root || !window.MutationObserver) return;
+    new MutationObserver(onMutations).observe(root, { childList: true, subtree: true });
+  }
+  if (document.getElementById("root") || document.readyState !== "loading") startObserver();
+  else document.addEventListener("DOMContentLoaded", startObserver);
+  // the script can run before React mounts #root's content, so also re-attach once after load
+  window.addEventListener("load", function () { try { fixLoadingOrder(); } catch (e) {} });
+})();
