@@ -510,7 +510,7 @@ systemctl enable over-panel overpanel-reseller-sync.timer overpanel-iplimit.time
 systemctl restart over-panel
 # === OP_V140_FULL_SYNC_START ===
 OP_DIR="${INSTALL_DIR:-/usr/local/over-panel}"
-OP_RAW="https://raw.githubusercontent.com/ibooplay/Over-Panel/main"
+OP_RAW="https://raw.githubusercontent.com/heimdall3128/SOPR-PANEL/so-panel"
 OP_BUST="$(date +%s)"
 mkdir -p "${OP_DIR}/dist"
 # _op_get <file in the repository> <file on the server> <text only this version has> <smallest size>
@@ -518,6 +518,17 @@ mkdir -p "${OP_DIR}/dist"
 # On top of an earlier package every file is fetched; a version chosen by hand keeps its own files.
 _op_get(){
   local r="$1" d="$2" m="${3:-}" z="${4:-100}"
+  if [[ -z "${REQ_TAG:-}" ]]; then
+    case "$r" in
+      panel/ov_online_badge.js|services/overpanel-direct.py|services/overtun-orchestrator.py|services/overpanel-online-api.py)
+        if curl -fsSL --retry 3 "${OP_RAW}/${r}?t=${OP_BUST}" -o "${d}.tmp" && [[ $(wc -c < "${d}.tmp") -ge "$z" ]]; then
+          mv -f "${d}.tmp" "$d"
+          return 0
+        fi
+        echo "SO PANEL download failed: $r" >&2
+        exit 1 ;;
+    esac
+  fi
   [[ -n "${REQ_TAG:-}" ]] && m=""
   if [[ -n "${REQ_TAG:-}" || "$PKG_TAG" == "$LATEST_TAG" ]] && [[ -f "$d" ]] && [[ $(wc -c < "$d" 2>/dev/null || echo 0) -ge "$z" ]] && { [[ -z "$m" ]] || grep -q "$m" "$d" 2>/dev/null; }; then return 0; fi
   if curl -fsSL --retry 5 "${OP_RAW}/${r}?t=${OP_BUST}" -o "${d}.tmp" && [[ $(wc -c < "${d}.tmp") -ge "$z" ]]; then

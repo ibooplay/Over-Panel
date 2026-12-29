@@ -676,7 +676,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
     while (card.parentElement && card.parentElement !== modal) {
       const parent = card.parentElement;
       const pTxt = parent.textContent || "";
-      if (/OVER-PANEL/i.test(pTxt) || /کد\s*QR|QR\s*Code/i.test(pTxt)) {
+      if (/(?:OVER-PANEL|SO PANEL)/i.test(pTxt) || /کد\s*QR|QR\s*Code/i.test(pTxt)) {
         if (!isHorizontalContainer(parent) && card.getBoundingClientRect().width >= modalW * 0.75) {
           return card;
         }
@@ -720,12 +720,12 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
       const r = el.getBoundingClientRect();
       if (r.width < 280 || r.width > 760 || r.height < 180) return false;
       const tx = el.textContent || "";
-      if (tx.length > 3500 || !/WireGuard/i.test(tx) || !/OVER-PANEL/i.test(tx)) return false;
+      if (tx.length > 3500 || !/WireGuard/i.test(tx) || !/(?:OVER-PANEL|SO PANEL)/i.test(tx)) return false;
       // Avoid double-matching a larger wrapper if a closer modal child exists
       return !Array.from(el.children).some(ch => {
         const cr = ch.getBoundingClientRect();
         const ct = ch.textContent || "";
-        return cr.width >= 280 && cr.width <= 760 && /WireGuard/i.test(ct) && /OVER-PANEL/i.test(ct);
+        return cr.width >= 280 && cr.width <= 760 && /WireGuard/i.test(ct) && /(?:OVER-PANEL|SO PANEL)/i.test(ct);
       });
     });
 
@@ -3183,7 +3183,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
       bar.id = "op-m22-topbar";
       bar.innerHTML =
         '<button type="button" class="op-m22-tb-menu" aria-label="Menu">' + SVG.menu + '</button>' +
-        '<div class="op-m22-tb-brand">' + logoHtml + '<span class="op-m22-tb-title">OVER-PANEL</span></div>' +
+        '<div class="op-m22-tb-brand">' + logoHtml + '<span class="op-m22-tb-title">SO PANEL</span></div>' +
         '<div class="op-m22-tb-actions">' +
           '<button type="button" class="op-m22-tb-btn op-m22-tb-search" aria-label="Search">' + SVG.search + '</button>' +
           '<button type="button" class="op-m22-tb-btn op-m22-tb-theme" aria-label="Theme">' + SVG.palette + '</button>' +
@@ -3228,7 +3228,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
       const logoHtml = logoSrc ? '<img class="op-m22-brand-logo" src="' + logoSrc + '" alt="Over-Panel">' : "";
       const bc = document.createElement("div");
       bc.className = "op-m22-brand-card";
-      bc.innerHTML = logoHtml + '<div><span class="op-m22-brand-title">OVER-PANEL</span><span class="op-m22-brand-sub">VIP XRAY SUITE</span></div>';
+      bc.innerHTML = logoHtml + '<div><span class="op-m22-brand-title">SO PANEL</span><span class="op-m22-brand-sub">VIP XRAY SUITE</span></div>';
       drawerBody.insertBefore(bc, drawerBody.querySelector(".drawer-header"));
     }
 
@@ -7385,7 +7385,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
     if (loc.afterNode && loc.afterNode.parentNode === targetBox) {
       targetBox.insertBefore(acc, loc.afterNode.nextSibling);
     } else if (targetBox === cardEl) {
-      const footer = Array.from(cardEl.children).find((ch) => /OVER-PANEL/i.test((ch.textContent || "").trim()) && ch.getBoundingClientRect().height < 64);
+      const footer = Array.from(cardEl.children).find((ch) => /(?:OVER-PANEL|SO PANEL)/i.test((ch.textContent || "").trim()) && ch.getBoundingClientRect().height < 64);
       if (footer && footer.parentNode === cardEl) cardEl.insertBefore(acc, footer);
       else cardEl.appendChild(acc);
     } else {
@@ -9440,7 +9440,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
             </div>
             <div>
               <div class="op-api-title">
-                <span>OVER-PANEL API STUDIO</span>
+                <span>SO PANEL API STUDIO</span>
                 <span class="op-api-pro-pill">PRO REST v1</span>
                 <span class="op-api-pro-pill cyan" id="op-v77-ep-count">LOADING SPEC...</span>
               </div>
@@ -12724,6 +12724,7 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
   if (window.__opTone) return;
   /* fill of buttons, the same colour for text and lines, text on the fill, page, card, raised, field, text, second text */
   var C = {
+    neon:     ["#8340d4", "#d391ff", "#ffffff", "#080917", "#121327", "#1c1c37", "#0c0e20", "#f6f5ff", "#b7bad5"],
     gold:     ["#dda73a", "#edbf5f", "#1a1405", "#0f1012", "#17191c", "#202327", "#101214", "#f0f0ee", "#9ea3a9"],
     cyan:     ["#2f74e8", "#79aeff", "#ffffff", "#0b0e14", "#131820", "#1c232d", "#0d1117", "#e9eef5", "#96a2b3"],
     emerald:  ["#17865c", "#58cd99", "#ffffff", "#0b0f0d", "#131917", "#1b2421", "#0d1211", "#e9f0ec", "#96a69f"],
@@ -12743,6 +12744,20 @@ if(!ok)for(i=0;i<L.length;i++)h.appendChild(L[i])}})();
   css += "html:root{background:var(--m-base,#0f1012) !important}html body" + N + ",html body" + N + " #app,html body" + N + " #app .ant-layout,html body" + N + " #app main.ant-layout-content{background:none !important}";
   /* On phones two rules disagreed about who scrolls, the page or the box around it; when they changed places the page jumped to the top. One answer for good. */
   css += "@media(max-width:991px){html:root:root:root,html body" + N + ",html body" + N + " #app,html body" + N + " #app .ant-layout{overflow-x:clip !important}html body" + N + "{overflow-y:visible !important}html body" + N + " .ant-modal-wrap .ant-modal .ant-modal-body{overscroll-behavior:auto !important}html:root:root:root:has(style[rc-util-key^='rc-util-locker']){overflow-y:hidden !important}}";
+  // SO PANEL: reuse the native theme engine; no observers or polling.
+  const so = 'html[data-op-theme="neon"] body:not(#_so1):not(#_so2):not(#_so3):not(#_so4)';
+  css += `
+${so}{background:radial-gradient(ellipse 52% 220px at 74% 0%,#6f1bc53b,transparent),#080917!important}
+${so} #app aside.ant-layout-sider{background:radial-gradient(ellipse at 0% 95%,#08394a55,transparent 28%),linear-gradient(145deg,#101126 65%,#241347 83%,#101126 84%)!important;border-inline-end:1px solid #473267!important}
+${so} #app :is(.ant-menu-item-selected,.op-view-btn.is-active){background:linear-gradient(105deg,#6823a4,#281947)!important;box-shadow:inset 0 0 0 1px #b85aff,0 0 16px #ab42ff36!important;color:white!important}
+${so} :is(.op-m22-brand-title,.op-m22-tb-title){color:#e2c0ff!important;letter-spacing:.045em;text-shadow:0 0 15px #923afb77}
+${so} #app :is(.ov-tile,.op-ot-kpi,.summary-card .ant-statistic):not([data-hot]){--so-edge:#c75afa;background:linear-gradient(145deg,#1c1832,#101124)!important;border-radius:14px!important;box-shadow:inset 0 -3px var(--so-edge),0 10px 24px -19px var(--so-edge)!important}
+${so} #app :is(.ov-tile,.op-ot-kpi,.summary-card .ant-statistic):nth-child(even):not([data-hot]){--so-edge:#17ddec}
+${so} #app :is(.ov-tile,.op-ot-kpi):not([data-hot]){--c:var(--so-edge)!important}
+${so} #app :is(.ant-card,.ov-panel){border-color:#443565!important}
+${so} :is(button,a,input,[tabindex]):focus-visible{outline:2px solid #28e6f4!important;outline-offset:3px}
+@media(max-width:700px){${so} #app :is(.ov-tile,.op-ot-kpi):not([data-hot]){box-shadow:inset 0 -2px var(--so-edge)!important}}
+`;
   var st = document.createElement("style"); st.id = "ov-v170-tone-style"; st.textContent = css; (document.head || document.documentElement).appendChild(st);
   window.__opTone = C;
 
@@ -13374,7 +13389,7 @@ html[data-op-theme="ivory"] body.op-is-login .login-form .ant-btn-primary, html[
     var wel = card.querySelector(".welcome"), hi = card.querySelector(".op-lg-hi");
     if (wel && !hi) { hi = document.createElement("p"); hi.className = "op-lg-hi"; wel.parentNode.insertBefore(hi, wel.nextSibling); }
     if (hi && hi.textContent !== (HI[L] || HI.en)) hi.textContent = HI[L] || HI.en;
-    var TN = { gold: ["طلایی", "Gold"], cyan: ["آبی", "Blue"], emerald: ["زمردی", "Emerald"], crimson: ["یاقوتی", "Crimson"], amethyst: ["بنفش", "Amethyst"], ivory: ["روشن", "Light"] }, TC = window.__opTone && (window.__opTone.C || window.__opTone);
+    var TN = { neon: ["نئون", "Neon Pulse"], gold: ["طلایی", "Gold"], cyan: ["آبی", "Blue"], emerald: ["زمردی", "Emerald"], crimson: ["یاقوتی", "Crimson"], amethyst: ["بنفش", "Amethyst"], ivory: ["روشن", "Light"] }, TC = window.__opTone && (window.__opTone.C || window.__opTone);
     Array.prototype.forEach.call(document.querySelectorAll(".op-login-theme-item"), function (b) { var n = TN[b.dataset.thid], e = b.querySelector(".op-login-th-name"), w = b.querySelector(".op-login-th-swatch"), t = n && n[L === "fa" ? 0 : 1]; if (e && t && e.textContent !== t) e.textContent = t; if (w && TC && TC[b.dataset.thid] && !w.dataset.c) { w.dataset.c = 1; w.style.background = TC[b.dataset.thid][0]; } });
     var lm = document.getElementById("op-login-lang-menu");
     if (lm && lm.firstElementChild && !lm.dataset.own) { /* the same languages, in the same order, as the menu inside the panel */
@@ -14588,7 +14603,7 @@ ${N} button:focus-visible, ${N} a:focus-visible{ outline:2px solid var(--op-acce
   /* the panel names the browser tab only for its own routes; on the other pages the name of the page before stayed there */
   var given = "";
   function title(m) {
-    var own = /^(rs|sb|ot|do|di|sp|wa)$/.test(m[0]), n = location.hostname + " - " + nameOf(m);
+    var own = /^(rs|sb|ot|do|di|sp|wa)$/.test(m[0]), n = "SO PANEL · " + location.hostname + " - " + nameOf(m);
     if (own ? document.title !== n : given && document.title === given && given !== n) document.title = n;
     given = own ? n : "";
   }
@@ -15161,7 +15176,19 @@ ${A} input[type="range"]{ width:100%; height:42px; accent-color:var(--op-accent)
     F.go.disabled = F.test.disabled = j.status === "running"; if (j.status === "running") { msg(T("در حال تست مسیر بین دو سرور…", "Testing the route between the two servers…"), "in"); return; }
     if (j.status !== "done") { if (j.status === "error") { var e = why(j); msg(e.t + ". " + e.s); } return; }
     var b = j.bench || {}, n = b.network || {}, q = b.recommendation || {}, o = F.out, m = el("div", "bn"); o.textContent = ""; o.hidden = false;
-    [[T("پینگ", "Ping"), n.pingAvgMs + " ms"], [T("پکت‌لاس", "Packet loss"), n.packetLossPct + "%"], [T("نوسان", "Jitter"), n.jitterMs + " ms"], [T("روش پیشنهادی", "Best method"), (METH[q.transport] || [q.transport])[0]]].forEach(function (x) { m.appendChild(el("div", "", "<small>" + esc(x[0]) + "</small><b><bdi>" + esc(x[1]) + "</bdi></b>")); }); o.appendChild(m);
+    [[T("پینگ", "Ping"), n.pingAvgMs > 0 ? n.pingAvgMs + " ms" : "—"], [T("پکت‌لاس", "Packet loss"), n.icmpBlocked || n.packetLossPct == null ? "—" : n.packetLossPct + "%"], [T("نوسان", "Jitter"), n.icmpBlocked || !(n.pingAvgMs > 0) ? "—" : n.jitterMs + " ms"], [T("روش پیشنهادی", "Best method"), (METH[q.transport] || [q.transport])[0]]].forEach(function (x) { m.appendChild(el("div", "", "<small>" + esc(x[0]) + "</small><b><bdi>" + esc(x[1]) + "</bdi></b>")); }); o.appendChild(m);
+    const hint = document.createElement("p");
+    hint.setAttribute("role","status");
+    if (!(n.pingAvgMs > 0)) {
+      hint.textContent = T("پاسخ معتبری دریافت نشد. پیش از تغییر مسیر دوباره تست کنید.", "No valid response. Retest before changing routes.");
+    } else if (n.icmpBlocked || !(n.pingMaxMs > 0)) {
+      hint.textContent = T("فقط زمان اتصال TCP در دسترس است. افت بسته و نوسان مشخص نیست.", "Only TCP connect time is available. Loss and jitter are unknown.");
+    } else {
+      hint.textContent = T("بازه پینگ بین سرورها", "Server RTT range") + ": " + n.pingMinMs + "–" + n.pingMaxMs + " ms · ICMP";
+      if (n.packetLossPct > 0 || n.jitterMs > 8) hint.textContent += T(" · ناپایداری مشاهده شد، تست را تکرار کنید.", " · Instability observed. Repeat the test.");
+    }
+    o.appendChild(hint);
+
   }
   function job() {
     clearTimeout(poll); api("job").then(function (j) {
@@ -15338,7 +15365,7 @@ ${H} .nm{ display:flex; align-items:center; justify-content:space-between; gap:8
     k[0].classList.add(g.querySelector("#op-tg-enlog-btn") ? "wait" : "good"); if (parseInt(k[2].querySelector(".op-tg-kpi-val").textContent, 10) > 0) k[2].classList.add("bad");
   }
   /* the window keeps the panel's own switch (data-theme-id), only its face is new: a small picture of the panel in each theme */
-  var TH = [["gold", "طلایی", "Gold", "#e2be5b", "#090c13", "#141a28", "#120e04"], ["cyan", "فیروزه‌ای", "Cyan", "#38bdf8", "#070d18", "#111b2e", "#03131f"], ["emerald", "زمردی", "Emerald", "#10b981", "#07110d", "#11201a", "#03150e"], ["crimson", "یاقوتی", "Crimson", "#f43f5e", "#12080c", "#241219", "#1d0409"], ["amethyst", "بنفش", "Violet", "#a855f7", "#0d0917", "#1c1530", "#160524"], ["ivory", "روشن", "Light", "#b87a0e", "#eef2f7", "#ffffff", "#ffffff"]];
+  var TH = [["neon", "نئون", "Neon Pulse", "#8340d4", "#080917", "#121327", "#ffffff"], ["gold", "طلایی", "Gold", "#e2be5b", "#090c13", "#141a28", "#120e04"], ["cyan", "فیروزه‌ای", "Cyan", "#38bdf8", "#070d18", "#111b2e", "#03131f"], ["emerald", "زمردی", "Emerald", "#10b981", "#07110d", "#11201a", "#03150e"], ["crimson", "یاقوتی", "Crimson", "#f43f5e", "#12080c", "#241219", "#1d0409"], ["amethyst", "بنفش", "Violet", "#a855f7", "#0d0917", "#1c1530", "#160524"], ["ivory", "روشن", "Light", "#b87a0e", "#eef2f7", "#ffffff", "#ffffff"]];
   function apply(t) {
     var L = t === "ivory", R = document.documentElement, B = document.body;
     try { localStorage.setItem("op_ui_theme_v16", t); localStorage.setItem("isDarkTheme", L ? "false" : "true"); localStorage.setItem("theme", L ? "light" : "dark"); localStorage.setItem("vite-ui-theme", L ? "light" : "dark"); } catch (e) {}
@@ -15346,6 +15373,14 @@ ${H} .nm{ display:flex; align-items:center; justify-content:space-between; gap:8
     B.setAttribute("data-op-theme", t); [R, B].forEach(function (x) { x.classList.toggle("dark", !L); x.classList.toggle("light", L); });
     document.querySelectorAll(".op-theme-preset").forEach(function (x) { x.classList.toggle("is-selected", x.dataset.themeId === t); }); document.querySelectorAll(".op-swatch-dot").forEach(function (x) { x.classList.toggle("is-active", x.dataset.themeId === t); });
   }
+  function restoreSOTheme() {
+    try {
+      const saved = localStorage.getItem("op_ui_theme_v16");
+      if (saved === "neon" || (!saved && localStorage.getItem("theme") !== "light" && localStorage.getItem("isDarkTheme") !== "false")) apply("neon");
+    } catch (_) {}
+  }
+  if (document.body) restoreSOTheme();
+  else document.addEventListener("DOMContentLoaded", restoreSOTheme, {once:true});
   window.__opThemes = function () {
     var m = document.getElementById("op-theme-studio-modal"); if (m) m.remove();
     m = document.createElement("div"); m.id = "op-theme-studio-modal"; m.className = "op-theme-modal-backdrop is-open"; m.innerHTML = '<div class="op-theme-modal-card"></div>';
@@ -16155,11 +16190,43 @@ html body .op-pxd .op-xc.op-xc > .ft .e:not(:empty){ margin-bottom:12px; } html 
     w.appendChild(help(mode));
 
     var a = el("div", "a"), ok = btn(OK, T("ذخیره", "Save"), "pri"), of = mode === "direct" && cur ? btn("", T("خاموش کردن", "Turn it off")) : null; if (of) { of.onclick = function () { var v = rowsOf(); if (v) save(v, true); }; a.appendChild(of); } var cl = !mode && had.length ? btn("", T("برداشتن آدرس تانل", "Take the address off")) : null; if (cl) { a.appendChild(cl); cl.onclick = function () { save([], true); }; }
+    // SO Game: create a separate client profile without changing the existing peer.
+    function soGameConfig(text, targets) {
+      const blocks = text.split(/(?=^\[Peer\]\s*$)/mi).filter(v=>v.trim());
+      if (blocks.length !== 2 || !/^\s*\[Interface\]/i.test(blocks[0]) ||
+          !/^PrivateKey\s*=/mi.test(blocks[0]) || !/^PublicKey\s*=/mi.test(blocks[1]) ||
+          !/^Endpoint\s*=/mi.test(blocks[1]) || (text.match(/^\s*AllowedIPs\s*=/gmi)||[]).length!==1 ||
+          !/^\s*AllowedIPs\s*=/mi.test(blocks[1]) || /^\s*(PreUp|PostUp|PreDown|PostDown|Table|SaveConfig)\s*=/mi.test(text)) throw Error();
+      const ips = [...new Set(targets.trim().split(/[,\s،]+/))];
+      if (ips.length>64 || ips.some(ip=>ip.split('.').length!==4 || ip.split('.').some(v=>! /^(0|[1-9]\d{0,2})$/.test(v)||+v>255))) throw Error();
+      return text.replace(/^[ \t]*DNS\s*=.*$/gmi,"").replace(/^[ \t]*AllowedIPs\s*=.*$/mi,"AllowedIPs = "+ips.map(ip=>ip+"/32").join(", "));
+    }
+    const game = !mode && isWg ? btn("", T("گیمینگ اختصاصی SO", "SO Game profile")) : null;
+    if (game) {
+      a.appendChild(game);
+      game.onclick = function(){
+        const targets=prompt(T("فقط IPv4 سرورهای بازی را با کاما جدا کنید. سایر ترافیک و DNS مستقیم می‌ماند. سپس فایل شخصی WireGuard تک‌همتا را انتخاب کنید.","Comma-separated game IPv4 addresses only. Other traffic and DNS stay direct. Next choose a single-peer WireGuard file."));
+        if (!targets) return;
+        const input=document.createElement("input");
+        input.type="file"; input.accept=".conf";
+        input.onchange=async function(){
+          try {
+            const file=input.files[0]; if(!file || file.size>65536) throw Error();
+            const conf=soGameConfig(await file.text(),targets);
+            const link=document.createElement("a");
+            link.href=URL.createObjectURL(new Blob([conf],{type:"application/octet-stream"}));
+            link.download="so-game.conf"; link.click();
+            setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+          } catch { alert(T("آدرس یا فایل WireGuard معتبر نیست.","Invalid address or WireGuard file.")); }
+        };
+        input.click();
+      };
+    }
     var wt = !mode && isWg && native ? btn("", T("ساخت خودکار تانل WireGuard", "Automatic WireGuard tunnel")) : null; if (wt) { wt.onclick = function () { d.close(); native(); setTimeout(function () { var b = document.getElementById("op-extp-open-wgtun"); if (b) b.click(); }, 30); }; a.appendChild(wt); }
     a.appendChild(ok);
     function vis(n, on) { n.hidden = !on; if (on) n.style.removeProperty("display"); else n.style.setProperty("display", "none", "important"); }
     function draw() {
-      m.set(dir); vis(kh, mode === "direct"); vis(nw, make()); vis(again, !!cur); if (cl) vis(cl, !make()); if (wt) vis(wt, !make()); rows.classList.toggle("np", make()); er.textContent = "";
+      m.set(dir); vis(kh, mode === "direct"); vis(nw, make()); vis(again, !!cur); if (cl) vis(cl, !make()); if (game) vis(game, !make()); if (wt) vis(wt, !make()); rows.classList.toggle("np", make()); er.textContent = "";
       ok.querySelector(".t").textContent = make() ? T("ساخت ورودی XHTTP", "Create the XHTTP inbound") : mode === "direct" && !cur ? T("روشن کردن دانلود مستقیم", "Turn direct download on") : T("ذخیره", "Save");
       if (dir && x) { if (!f1[1].value) f1[1].value = ip; look(); } if (make() && !nf[1].value) ask({ act: "port" }).then(function (r) { if (r && r.ok && !nf[1].value) { nf[1].value = r.port; mark(); } }); mark();
     }

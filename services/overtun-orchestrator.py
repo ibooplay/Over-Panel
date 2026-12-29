@@ -500,7 +500,7 @@ def run_benchmark(payload):
         f"print(f'{{sum(b)/len(b):.1f}}' if b else '-1')"
     )
     net_probe_cmd = (
-        f"PING_OUT=$(ping -c 8 -i 0.25 -W 2 {shlex.quote(iran_ip)} 2>&1)\n"
+        f"PING_OUT=$(LC_ALL=C ping -c 8 -i 0.25 -W 2 {shlex.quote(iran_ip)} 2>&1)\n"
         'LOSS=$(echo "$PING_OUT" | sed -n "s/.* \\([0-9.]*\\)% packet loss.*/\\1/p" | head -1)\n'
         'RTT=$(echo "$PING_OUT" | sed -n "s/.*= \\([0-9.]*\\)\\/\\([0-9.]*\\)\\/\\([0-9.]*\\)\\/\\([0-9.]*\\).*/\\1,\\2,\\3,\\4/p" | head -1)\n'
         f"TCP_MS=$(python3 -c {shlex.quote(py_tcp_probe)} 2>/dev/null)\n"
@@ -618,7 +618,7 @@ def run_benchmark(payload):
             "pingMinMs": min_ms,
             "pingMaxMs": max_ms,
             "jitterMs": jitter_ms,
-            "packetLossPct": 0.0 if icmp_blocked else loss_pct,
+            "packetLossPct": None if icmp_blocked else loss_pct,
             "icmpBlocked": icmp_blocked,
             "tcpHandshakeMs": tcp_ms,
             "domainMatchesIran": domain_matches_iran,

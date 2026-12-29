@@ -1,3 +1,7 @@
+# SO PANEL
+
+WireGuard → SO Game profile · Export a separate single-peer configuration for selected IPv4 hosts only. DNS and all other traffic remain direct. Keep the downloaded file private. Use the default install without a version argument. Base release and service names remain upstream.
+
 <p align="center">
   <img src="docs/images/banner-fa.webp" alt="Over-Panel: سرور، مشتری، نماینده و ربات فروش تلگرام، همه توی یک پنل" width="100%">
 </p>
@@ -26,7 +30,7 @@
 </div>
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/heimdall3128/SOPR-PANEL/so-panel/install.sh)
 ```
 
 <div dir="rtl">
@@ -36,7 +40,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/insta
 </div>
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/heimdall3128/SOPR-PANEL/so-panel/update.sh)
 ```
 
 <div dir="rtl">

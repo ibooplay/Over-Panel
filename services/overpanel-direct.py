@@ -139,7 +139,8 @@ def load_watch():
     data = {"enabled": True, "intervalMin": 3, "items": [], "history": []}
     if os.path.isfile(WATCH_FILE):
         try:
-            raw = json.load(open(WATCH_FILE, "r", encoding="utf-8"))
+            with open(WATCH_FILE, encoding="utf-8") as source:
+                raw = json.load(source)
             if isinstance(raw, dict):
                 data["enabled"] = bool(raw.get("enabled", True))
                 data["intervalMin"] = int(raw.get("intervalMin", 3) or 3)
@@ -155,14 +156,17 @@ def load_watch():
 def save_watch(data):
     os.makedirs(DB_DIR, exist_ok=True)
     data["history"] = (data.get("history") or [])[:40]
-    tmp = WATCH_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    tmp = None
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, WATCH_FILE)
+        with tempfile.NamedTemporaryFile(mode="w", dir=DB_DIR, delete=False, encoding="utf-8") as f:
+            tmp = f.name
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, WATCH_FILE)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def get_public_ip():
@@ -1019,10 +1023,14 @@ def perform_same_tier_failover(inbound_id, reason="Manual failover", force_next_
                 cl["flow"] = new_flow
         cur_settings["clients"] = clients
 
-        conn.execute(
-            "UPDATE inbounds SET settings = ?, stream_settings = ?, enable = 1 WHERE id = ?",
-            (json.dumps(cur_settings, ensure_ascii=False), json.dumps(new_stream, ensure_ascii=False), int(inbound_id)),
+        changed = conn.execute(
+            "UPDATE inbounds SET settings = ?, stream_settings = ? WHERE id = ? AND enable = 1 "
+            "AND settings IS ? AND stream_settings IS ? AND protocol = ? AND port = ?",
+            (json.dumps(cur_settings, ensure_ascii=False), json.dumps(new_stream, ensure_ascii=False),
+             int(inbound_id), row["settings"], row["stream_settings"], row["protocol"], row["port"]),
         )
+        if changed.rowcount != 1:
+            return {"ok": False, "error": "Inbound disabled or changed during check. Refresh and retry."}
         conn.commit()
         client_count = len(clients)
     finally:
@@ -1061,22 +1069,32 @@ def perform_same_tier_failover(inbound_id, reason="Manual failover", force_next_
 def cmd_check_all():
     _sync_native_wg_inbounds()
     w = load_watch()
-    if not w["items"] or not os.path.isfile(PANEL_DB):
+    if not w.get("enabled", True) or not w["items"] or not os.path.isfile(PANEL_DB):
         return {"ok": True, "checked": 0, "healed": 0, "watch": cmd_watch_status()}
 
     tcp_listen, _ = get_listening_ports()
     panel_active = sh(["systemctl", "is-active", "over-panel"], 3) == "active"
 
+    ids = list({int(x.get("inboundId") or 0) for x in w["items"]})
     conn = sqlite3.connect(PANEL_DB, timeout=10)
     conn.row_factory = sqlite3.Row
     db_map = {}
     try:
-        for r in conn.execute("SELECT id, port, remark, enable, protocol, settings, stream_settings FROM inbounds").fetchall():
-            db_map[int(r["id"])] = r
+        for i in range(0, len(ids), 400):
+            group = ids[i:i+400]
+            sql = "SELECT id, port, remark, enable FROM inbounds WHERE id IN (" + ",".join("?" for _ in group) + ")"
+            db_map.update((r["id"], r) for r in conn.execute(sql, group))
     finally:
         conn.close()
 
-    kept = []
+    w["items"] = [x for x in w["items"] if int(x.get("inboundId") or 0) in db_map]
+    def target(x):
+        return str(x.get("sni") or "www.microsoft.com").strip()
+    names = {target(x) for x in w["items"] if x.get("autoHeal", True)
+             and db_map[int(x["inboundId"])]["enable"]}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        probes = {name: pool.submit(probe_sni, (name, "")) for name in names}
+    pending = []
     checked = 0
     healed = 0
     now_ts = int(time.time())
@@ -1086,7 +1104,6 @@ def cmd_check_all():
         row = db_map.get(iid)
         if not row:
             continue
-        kept.append(it)
         it["port"] = int(row["port"])
         it["remark"] = str(row["remark"] or it.get("remark") or "")
         if not it.get("autoHeal", True) or not bool(row["enable"]):
@@ -1094,33 +1111,39 @@ def cmd_check_all():
             continue
 
         checked += 1
-        sni = str(it.get("sni") or "www.microsoft.com").strip()
-        pr = probe_sni((sni, ""))
+        try:
+            pr = probes[target(it)].result()
+        except Exception:
+            it["status"] = "degraded"
+            it["lastCheck"] = now_ts
+            continue
         port_ok = (int(row["port"]) in tcp_listen) if panel_active else False
         sni_ok = bool(pr.get("ok")) and (pr.get("rttMs") or 9999) < 1500
 
         it["lastCheck"] = now_ts
         it["lastRttMs"] = pr.get("rttMs")
 
+        it["samples"] = (it.get("samples", []) + [[now_ts, pr.get("rttMs"), port_ok, sni_ok]])[-20:]
+        if not panel_active:
+            it["status"] = "paused"
+            it["failCount"] = 0
+            continue
         if port_ok and sni_ok:
             it["failCount"] = 0
             it["status"] = "healthy"
         else:
             it["failCount"] = int(it.get("failCount") or 0) + 1
             reason = "SNI degraded/unreachable" if not sni_ok else f"Port {row['port']} not listening"
-            if it["failCount"] >= 2:
-                it["status"] = "healing"
-                w["items"] = kept + [x for x in w["items"] if x not in kept and int(x.get("inboundId") or 0) in db_map]
-                save_watch(w)
-                res = perform_same_tier_failover(iid, reason=f"Auto-Heal: {reason}", force_next_profile=True)
-                if res.get("ok"):
-                    healed += 1
-                    w = load_watch()
-            else:
-                it["status"] = "degraded"
+            it["status"] = "degraded"
+            if it["failCount"] >= 2 and now_ts - int(it.get("lastFailoverAt") or 0) >= 600:
+                pending.append((iid, reason))
 
-    w["items"] = kept
+    # Commit observations before failover. Each transition saves its own fresh state.
     save_watch(w)
+    for iid, reason in pending:
+        res = perform_same_tier_failover(iid, reason=f"Auto-Heal: {reason}", force_next_profile=True)
+        if res.get("ok"):
+            healed += 1
     return {"ok": True, "checked": checked, "healed": healed, "watch": cmd_watch_status()}
 
 
@@ -1423,13 +1446,28 @@ def _disable_nic_offloads_local():
             subprocess.run(["systemctl", "enable", "--now", "overpanel-net-offload.service"], capture_output=True, timeout=8)
     except Exception:
         pass
+def _save_wg_config(path, content):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(path), delete=False,
+                                         encoding="utf-8", newline="\n") as out:
+            tmp = out.name
+            out.write(content)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def _sync_native_wg_inbounds():
     if not os.path.isfile(PANEL_DB): return 0
     conn = sqlite3.connect(PANEL_DB, timeout=15)
     conn.row_factory = sqlite3.Row
-    synced, need_rl = 0, False
+    synced = 0
     try:
-        rows = conn.execute("SELECT id, port, enable, protocol, settings FROM inbounds").fetchall()
+        rows = conn.execute("SELECT id, port, enable, protocol, settings FROM inbounds WHERE lower(protocol)='wireguard'").fetchall()
         if not any(str(r["protocol"] or "").lower() == "wireguard" for r in rows): return 0
         if not shutil.which("wg"):
             subprocess.run(["apt-get", "update", "-qq"], capture_output=True, timeout=25)
@@ -1444,9 +1482,6 @@ def _sync_native_wg_inbounds():
             port, s_obj = int(r["port"] or 0), json.loads(r["settings"] or "{}")
             srv_priv, peers = str(s_obj.get("secretKey") or "").strip(), (s_obj.get("peers") or [])
             if not (1 <= port <= 65535) or not srv_priv or not peers: continue
-            if int(r["enable"] or 0) == 1:
-                conn.execute("UPDATE inbounds SET enable = 0 WHERE id = ?", (int(r["id"]),))
-                need_rl = True
             mtu_v, if_name, conf_p = max(1280, int(s_obj.get("mtu") or 1280)), f"wg{port}", f"/etc/wireguard/wg{port}.conf"
             p_blk = []
             for idx, p in enumerate(peers, 1):
@@ -1459,21 +1494,41 @@ def _sync_native_wg_inbounds():
                     p_blk.append(f"[Peer]\nPublicKey = {pub}\nAllowedIPs = {aips}\nPersistentKeepalive = {int(p.get('keepAlive') or 12)}\n")
             if not p_blk: continue
             new_c = f"[Interface]\nAddress = 10.0.0.1/24\nListenPort = {port}\nMTU = {mtu_v}\nPrivateKey = {srv_priv}\nPostUp = iptables -A FORWARD -i {if_name} -j ACCEPT; iptables -A FORWARD -o {if_name} -j ACCEPT; iptables -t nat -A POSTROUTING -o {wan} -j MASQUERADE\nPostDown = iptables -D FORWARD -i {if_name} -j ACCEPT; iptables -D FORWARD -o {if_name} -j ACCEPT; iptables -t nat -D POSTROUTING -o {wan} -j MASQUERADE\n\n" + "\n".join(p_blk)
-            old_c = open(conf_p, "r", encoding="utf-8").read() if os.path.isfile(conf_p) else ""
+            old_c = ""
+            if os.path.isfile(conf_p):
+                with open(conf_p, encoding="utf-8") as source:
+                    old_c = source.read()
             if new_c != old_c:
-                open(conf_p, "w", encoding="utf-8", newline="\n").write(new_c)
-                os.chmod(conf_p, 0o600)
-            if need_rl:
-                conn.commit(); reload_panel_xray(); need_rl = False
-            if subprocess.run(["ip", "link", "show", if_name], capture_output=True, timeout=5).returncode != 0:
-                subprocess.run(["systemctl", "enable", "--now", f"wg-quick@{if_name}"], capture_output=True, timeout=15)
-            elif new_c != old_c:
-                subprocess.run(["bash", "-c", f"wg syncconf {if_name} <(wg-quick strip {if_name})"], capture_output=True, timeout=10)
+                _save_wg_config(conf_p, new_c)
+            switching = int(r["enable"] or 0) == 1
+            if switching:
+                changed = conn.execute("UPDATE inbounds SET enable=0 WHERE id=? AND enable=1 AND settings IS ? AND port=?",
+                                       (r["id"], r["settings"], port))
+                conn.commit()
+                if not changed.rowcount:
+                    continue
+            try:
+                if switching:
+                    reload_panel_xray()
+                if subprocess.run(["ip", "link", "show", if_name], capture_output=True, timeout=5).returncode != 0:
+                    subprocess.run(["systemctl", "enable", "--now", f"wg-quick@{if_name}"], capture_output=True, timeout=15, check=True)
+                elif new_c != old_c:
+                    cfg = subprocess.run(["wg-quick", "strip", if_name], capture_output=True, timeout=5, check=True)
+                    subprocess.run(["wg", "syncconf", if_name, "/dev/stdin"], input=cfg.stdout, capture_output=True, timeout=10, check=True)
+            except (OSError, subprocess.SubprocessError):
+                if switching:
+                    conn.execute("UPDATE inbounds SET enable=1 WHERE id=? AND enable=0 AND settings IS ? AND port=?",
+                                 (r["id"], r["settings"], port))
+                    conn.commit()
+                    reload_panel_xray()
+                if new_c != old_c and old_c:
+                    _save_wg_config(conf_p, old_c)
+                print(f"WireGuard sync failed for {if_name}", file=sys.stderr)
+                continue
             synced += 1
         conn.commit()
     finally:
         conn.close()
-    if need_rl: reload_panel_xray()
     return synced
 
 
@@ -1599,7 +1654,7 @@ wait $UPID 2>/dev/null || true
         return float(it["loss"]) * 12.0 + float(it["avgMs"]) + float(it.get("jitterMs") or 0.0) * 2.5 + tie_bias
 
     passing = [x for x in results if x.get("ok")]
-    winner = min(passing, key=score_item) if passing else {"mode": "faketcp", "labelFa": "Over-Tun FakeTCP", "avgMs": None, "jitterMs": None, "loss": 0.0}
+    winner = min(passing, key=score_item) if passing else {"mode": "faketcp", "labelFa": "Over-Tun FakeTCP", "avgMs": None, "jitterMs": None, "loss": None}
     return winner, results
 
 

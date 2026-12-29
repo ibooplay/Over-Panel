@@ -1,3 +1,7 @@
+# SO PANEL
+
+WireGuard → SO Game profile · Export a separate single-peer configuration for selected IPv4 hosts only. DNS and all other traffic remain direct. Keep the downloaded file private. Use the default install without a version argument. Base release and service names remain upstream.
+
 <p align="center">
   <img src="docs/images/banner-en.webp" alt="Over-Panel: your Xray server, customers, resellers and Telegram sales bot in one panel" width="100%">
 </p>
@@ -22,13 +26,13 @@
 Run this as `root` on a fresh Ubuntu 20.04+ or Debian 11+ server (amd64):
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/heimdall3128/SOPR-PANEL/so-panel/install.sh)
 ```
 
 The installer prints the address, user name and password at the end. To update later, with every client and setting kept:
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/update.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/heimdall3128/SOPR-PANEL/so-panel/update.sh)
 ```
 
 ## A look inside

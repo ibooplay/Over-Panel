@@ -99,13 +99,19 @@ def load_wg_cache():
 
 
 def save_wg_cache(data):
+    import tempfile
+    tmp = None
     try:
-        tmp = WG_CACHE_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(WG_CACHE_PATH),
+                                         delete=False, encoding="utf-8") as f:
+            tmp = f.name
+            json.dump(data, f, ensure_ascii=False)
         os.replace(tmp, WG_CACHE_PATH)
-    except Exception:
-        pass
+    except OSError as exc:
+        print("WireGuard cache write failed:", exc, flush=True)
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def get_public_ip():
