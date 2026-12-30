@@ -599,11 +599,11 @@ _op_get "panel/sub_page.html" "${OP_DIR}/sub_page.html" "op-devices" 100000
 _op_get "panel/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
 cp -f "${OP_DIR}/dist/openapi.json" "${OP_DIR}/openapi.json" 2>/dev/null || true
 _op_get "services/overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "portal_client_sessions" 50000
-_op_get "services/overpanel-domains.py" "${OP_DIR}/overpanel-domains.py" "ov_sub_dom" 10000
+_op_get "services/overpanel-domains.py" "${OP_DIR}/overpanel-domains.py" "def bot_site" 10000
 _op_get "services/overpanel-iplimit.py" "${OP_DIR}/overpanel-iplimit.py" "UNTIL_ADMIN" 10000
 _op_get "services/overpanel-sessions.py" "${OP_DIR}/overpanel-sessions.py" "def report" 10000
 _op_get "services/overtun-orchestrator.py" "${OP_DIR}/overtun-orchestrator.py" "own_ip" 30000
-_op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "op_tp_chat" 30000
+_op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "refresh </dev/null" 30000
 _op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "ensure_local_proxy" 20000
 _op_get "services/overpanel-tgproxy.py" "${OP_DIR}/overpanel-tgproxy.py" "def ports" 10000
 _op_get "services/overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" "overpanel-online-api.py" 50

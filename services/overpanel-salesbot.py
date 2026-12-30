@@ -1080,6 +1080,8 @@ def run_install_worker():
 
         ok_w, why = setup_private_panel(force=True)
         log_line("private panel address: " + why)
+        # the same domain on the page "Domains": that file is written again to match the bot
+        sh(f"python3 '{os.path.join(os.path.dirname(os.path.abspath(__file__)), 'overpanel-domains.py')}' refresh </dev/null", timeout=60)
 
         write_state("running", 96, "تنظیم کرون خودکار ربات (یادآوری، تمدید، بکاپ)...")
         sh(f"touch '{DATA_DIR}/php-errors.log' /var/log/overal-cron.log && chown www-data:www-data '{DATA_DIR}/php-errors.log' /var/log/overal-cron.log")

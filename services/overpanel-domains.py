@@ -12,6 +12,7 @@ both the Subscription Page (default) and the Reseller Portal (login + sidebar).
 """
 import datetime
 import glob
+import importlib.util
 import ipaddress
 import json
 import os
@@ -27,6 +28,7 @@ PANEL_DB = os.path.join(DB_DIR, "over-panel.db")
 STATE_FILE = os.path.join(DB_DIR, "domains_branding.json")
 NGINX_CONF_DIR = "/etc/nginx/conf.d"
 BOT_ROOT = "/var/www/html/overal-bot"
+BOT_CONF = "/etc/overal/config.php"
 ACME_WEBROOT = "/var/www/overpanel-acme"
 
 DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$")
@@ -218,6 +220,28 @@ def ensure_nginx_certbot():
             open("/etc/nginx/nginx.conf", "w", encoding="utf-8").write(txt)
 
 
+def bot_domain():
+    """The address the sales bot was installed with: its webhook, payment and subscription links are there."""
+    try:
+        with open(BOT_CONF, encoding="utf-8") as f:
+            m = re.search(r"'base_url'\s*=>\s*'https?://([^/':]+)", f.read())
+        return m.group(1).lower() if m else ""
+    except OSError:
+        return ""
+
+
+def bot_site(domain, php_sock):
+    """The inside of the bot's own nginx site, from the code that installs the bot. Both files name the same domain and nginx takes
+    this one, so with a layout of its own Telegram got 404 for every message."""
+    spec = importlib.util.spec_from_file_location("overpanel_salesbot", os.path.join(os.path.dirname(os.path.abspath(__file__)), "overpanel-salesbot.py"))
+    bot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bot)
+    text = bot.build_nginx_vhost(domain, php_sock)
+    if bot.web_panel_ready() or not os.path.isfile(BOT_CONF):
+        text = bot.private_vhost(text) or text
+    return text.split(f"    server_name {domain};\n", 1)[1].rsplit("}", 1)[0]
+
+
 def build_vhost_conf(svc, domain, ssl_ready, ps):
     head = ""
     bp = ps["webBasePath"].rstrip("/")
@@ -310,24 +334,8 @@ def build_vhost_conf(svc, domain, ssl_ready, ps):
             f"        proxy_set_header X-Forwarded-Proto $scheme;\n"
             f"    }}\n"
         )
-    elif svc == "salesbot":
-        body = (
-            f"    root {BOT_ROOT};\n"
-            f"    index index.php index.html;\n"
-            f"    client_max_body_size 64M;\n"
-            # the web panel of the bot opens on its own random address: /<code>/
-            f"    rewrite \"^/([a-z0-9]{{14}})/?$\" /panel/login.php last;\n"
-            f"    rewrite \"^/[a-z0-9]{{14}}/(.+)$\" /$1 last;\n"
-            f"    location / {{\n"
-            f"        try_files $uri $uri/ /index.php?$query_string;\n"
-            f"    }}\n"
-            f"    location ~ \\.php$ {{\n"
-            f"        include snippets/fastcgi-php.conf;\n"
-            f"        fastcgi_pass unix:{php_sock};\n"
-            f"        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n"
-            f"    }}\n"
-            f"    location ~ /\\.ht {{ deny all; }}\n"
-        )
+    elif svc == "salesbot" or (svc == "overpay" and domain == bot_domain()):
+        body = bot_site(domain, php_sock)
     elif svc == "overpay":
         body = (
             f"    root {BOT_ROOT};\n"
@@ -494,6 +502,8 @@ def cmd_save_domain(payload):
         return {"ok": False, "error": "Invalid service name"}
     if not DOMAIN_RE.match(domain):
         return {"ok": False, "error": f"دامنه نامعتبر است: {domain}"}
+    if svc not in ("salesbot", "overpay") and domain == bot_domain():
+        return {"ok": False, "error": f"{domain} دامنه‌ی ربات فروش است و ربات با آن کار می‌کند؛ برای این بخش یک زیردامنه‌ی دیگر بسازید."}
 
     logs = []
     ensure_nginx_certbot()
@@ -616,7 +626,7 @@ def cmd_refresh():
     st, ps, done, failed = load_state(), get_panel_settings(), [], []
     if any(cert_info(str((d or {}).get("domain") or ""))["hasSsl"] for d in st["domains"].values()):
         ensure_renew_hook()
-    for svc in ("reseller", "sub", "salesbot", "panel"):
+    for svc in ("reseller", "sub", "salesbot", "overpay", "panel"):
         domain = str((st["domains"].get(svc) or {}).get("domain") or "").strip().lower()
         conf_path = os.path.join(NGINX_CONF_DIR, f"overpanel-dom-{svc}.conf")
         if not os.path.isfile(conf_path) or not DOMAIN_RE.match(domain):
