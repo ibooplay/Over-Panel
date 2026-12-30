@@ -43,12 +43,12 @@ certbot certonly --standalone --agree-tos --register-unsafely-without-email -d e
 </div>
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh) v1.5.0
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh) v1.7.4
 ```
 
 <div dir="rtl">
 
-کاربرها و تنظیمات حفظ می‌شوند. فهرست نسخه‌ها در [صفحه‌ی انتشارها](https://github.com/ibooplay/Over-Panel/releases) است.
+شماره‌ی نسخه‌ی دلخواه را آخر دستور بنویسید. بدون شماره همیشه آخرین نسخه نصب می‌شود و برای تقریباً همه همین درست است. کاربرها و تنظیمات حفظ می‌شوند. فهرست نسخه‌ها در [صفحه‌ی انتشارها](https://github.com/ibooplay/Over-Panel/releases) است.
 
 ## گذاشتن nginx جلوی پنل
 

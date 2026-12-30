@@ -92,24 +92,81 @@ echo -e "${GREEN}Arch: ${GO_ARCH}${PLAIN}"
 echo -e "${CYAN}Running...${PLAIN}"
 
 export DEBIAN_FRONTEND=noninteractive
-_NEED_PKGS=0
-for _cmd in curl tar gzip unzip socat openssl crontab python3 sqlite3 sshpass ssh ethtool; do
-  command -v "$_cmd" >/dev/null 2>&1 || { _NEED_PKGS=1; break; }
-done
-if [[ "$_NEED_PKGS" -eq 1 ]] && command -v apt-get >/dev/null 2>&1; then
-  echo -e "${CYAN}Installing required packages...${PLAIN}"
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 update -qq >/dev/null 2>&1 || true
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 install -y -qq curl tar gzip unzip socat ca-certificates openssl cron tzdata python3 sqlite3 sshpass openssh-client ethtool >/dev/null 2>&1 || true
+# What the panel needs from the system. nginx and iptables carry its interface: without them a visitor gets the bare page of the
+# program, which looks like an old version. So they are installed first, and the end of this script looks whether it worked.
+APT_LOG=/tmp/op-apt.log
+have() { command -v "$1" >/dev/null 2>&1; }
+missing_pkgs() {
+  local p out=""
+  for p in curl:curl tar:tar gzip:gzip unzip:unzip socat:socat openssl:openssl crontab:cron sqlite3:sqlite3 sshpass:sshpass ssh:openssh-client ethtool:ethtool ip:iproute2 iptables:iptables; do
+    have "${p%%:*}" || out+=" ${p#*:}"
+  done
+  python3 -c 'import http.server, shutil, sqlite3, urllib.request' >/dev/null 2>&1 || out+=" python3"
+  echo "$out"
+}
+# apt-get, and again while a new server is still busy with its own updates
+apt_do() {
+  local n
+  for n in $(seq 1 30); do
+    apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 "$@" </dev/null >"$APT_LOG" 2>&1 && return 0
+    if grep -qi 'dpkg was interrupted' "$APT_LOG" && [[ "$n" -lt 3 ]]; then
+      dpkg --configure -a </dev/null >/dev/null 2>&1 || true
+      continue
+    fi
+    grep -qiE 'could not get lock|unable to lock|unable to acquire|another process' "$APT_LOG" || return 1
+    [[ "$n" -eq 1 ]] && echo -e "${YELLOW}The server is installing its own updates, waiting for it to finish...${PLAIN}"
+    sleep 10
+  done
+  return 1
+}
+if have apt-get; then
+  _miss="$(missing_pkgs)"
+  if [[ -n "$_miss" ]] || ! have nginx; then
+    echo -e "${CYAN}Installing required packages...${PLAIN}"
+    apt_do update || true
+    if [[ -n "$_miss" ]] && ! apt_do install -y -qq ca-certificates tzdata $_miss; then
+      for _p in ca-certificates tzdata $_miss; do apt_do install -y -qq "$_p" || true; done   # one that is not to be had does not keep the others away
+    fi
+    if ! have nginx; then
+      # not started yet: port 80 stays free for the certificate, and its welcome page (port 80, IPv6) is not needed here
+      _pol=0
+      [[ -e /usr/sbin/policy-rc.d ]] || { printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && _pol=1; }
+      [[ "$_pol" -eq 1 ]] && trap 'rm -f /usr/sbin/policy-rc.d' EXIT
+      apt_do install -y -qq nginx || true
+      [[ "$_pol" -eq 1 ]] && rm -f /usr/sbin/policy-rc.d && trap - EXIT
+      have nginx && rm -f /etc/nginx/sites-enabled/default
+    fi
+  fi
 fi
 
 # Which version, and which package it is built on.
 #   without an argument: the version in the VERSION file of the repository. Its package comes from the
 #   release of the same name; until that release is published, from the newest one that has a package,
 #   and every file this repository has newer is put on top of it further down.
-#   with an argument (install.sh v1.5.0): exactly that release.
+#   with an argument (install.sh v1.7.4): exactly that release.
 REPO_RAW="https://raw.githubusercontent.com/${GITHUB_REPO}/main"
 pkg_url() { echo "https://github.com/${GITHUB_REPO}/releases/download/$1/over-panel-linux-${GO_ARCH}.tar.gz"; }
 is_tag() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+# where the package of a release is: under its usual name, or under the one a browser gave it (over-panel-linux-amd64.1.tar.gz)
+pkg_of() {
+  local u; u="$(pkg_url "$1")"
+  if [[ "$(curl -sSI -m 30 -o /dev/null -w '%{http_code}' "$u" 2>/dev/null)" != "404" ]]; then echo "$u"; return 0; fi
+  { curl -fsSL -m 30 "https://github.com/${GITHUB_REPO}/releases/expanded_assets/$1"; curl -fsSL -m 30 "https://api.github.com/repos/${GITHUB_REPO}/releases/tags/$1"; } 2>/dev/null \
+    | grep -oE "/${GITHUB_REPO}/releases/download/$1/over-panel-linux-${GO_ARCH}[^\"/]*\.tar\.gz" | head -n 1 | sed 's|^|https://github.com|' || true
+}
+fetch_pkg() {
+  local n
+  for n in 1 2 3; do
+    if curl -fL --retry 3 --connect-timeout 20 -C - --progress-bar "$1" -o "$2"; then
+      tar -tzf "$2" >/dev/null 2>&1 && return 0
+      rm -f "$2"
+    fi
+    [[ "$n" -eq 2 ]] && rm -f "$2"
+    sleep 2
+  done
+  rm -f "$2"
+  return 1
+}
 
 REQ_TAG="${1:-}"
 if [[ -n "$REQ_TAG" ]]; then
@@ -128,14 +185,16 @@ fi
 
 echo -e "${GREEN}Got Over-Panel version: ${LATEST_TAG}, beginning the installation...${PLAIN}"
 rm -rf /tmp/over-panel-pkg && mkdir -p /tmp/over-panel-pkg
-# the first of these releases that has a package (GitHub answers 404 for one that is not published yet)
-for _tag in "${PKG_TAG:-$LATEST_TAG}" ${REL_TAG:-} v1.6.0 v1.5.0; do
-  [[ -n "$REQ_TAG" && "$_tag" != "$LATEST_TAG" ]] && continue
-  is_tag "$_tag" || continue
-  [[ "$(curl -sSI -m 30 -o /dev/null -w '%{http_code}' "$(pkg_url "$_tag")" 2>/dev/null)" == "404" ]] && continue
-  if curl -fL --retry 3 --progress-bar "$(pkg_url "$_tag")" -o /tmp/over-panel-pkg/over-panel.tar.gz && tar -tzf /tmp/over-panel-pkg/over-panel.tar.gz >/dev/null 2>&1; then
-    PKG_TAG="$_tag"; PKG_OK=1; break
-  fi
+# the package of this version; until its release is published, the newest one there is
+_older=""
+[[ -n "$REQ_TAG" ]] || _older="${REL_TAG:-} $(curl -fsSL -m 30 "https://github.com/${GITHUB_REPO}/releases.atom" 2>/dev/null | grep -oE 'releases/tag/v[0-9.]+' | sed 's|.*/||' | awk '!s[$0]++' | tr '\n' ' ' || true) v1.7.2 v1.6.0"
+_seen=" "
+for _tag in "$LATEST_TAG" $_older; do
+  is_tag "$_tag" && [[ "$_seen" != *" $_tag "* ]] || continue
+  _seen+="$_tag "
+  _url="$(pkg_of "$_tag")"
+  [[ -n "$_url" ]] || continue
+  if fetch_pkg "$_url" /tmp/over-panel-pkg/over-panel.tar.gz; then PKG_TAG="$_tag"; PKG_OK=1; break; fi
 done
 if [[ "${PKG_OK:-0}" != 1 ]]; then
   echo -e "${RED}[ERROR] Failed to download the package of ${LATEST_TAG} from GitHub.${PLAIN}"
@@ -579,9 +638,17 @@ if re.fullmatch(r"\d+\.\d+\.\d+", old) and old != new and len(old) == len(new):
             os.remove(tmp)
 PY
 fi
-command -v nginx >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=30 install -y -qq nginx python3; } >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable --now nginx >/dev/null 2>&1 || true
+if have nginx && ! systemctl is-active --quiet nginx; then
+  # the untouched welcome page of nginx keeps it from starting when another program has port 80 or IPv6 is switched off
+  _own="$(dpkg-query -W -f='${Conffiles}\n' nginx-common 2>/dev/null | awk '$1 == "/etc/nginx/sites-available/default" {print $2}' || true)"
+  if [[ -n "$_own" && -L /etc/nginx/sites-enabled/default && "$_own" == "$(md5sum </etc/nginx/sites-available/default 2>/dev/null | cut -d' ' -f1)" ]]; then
+    rm -f /etc/nginx/sites-enabled/default
+  fi
+  systemctl restart nginx >/dev/null 2>&1 || true
+  dpkg --configure -a </dev/null >/dev/null 2>&1 || true   # its package stayed half installed because of that
+fi
 systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
 sleep 2
@@ -605,5 +672,38 @@ fi
 systemctl start overpanel-reseller-sync.timer overpanel-iplimit.timer overpanel-direct-watch.timer >/dev/null 2>&1 || true
 rm -rf /tmp/over-panel-pkg
 
+# Does a visitor really get the new interface? nginx puts it in (port 12054), iptables leads the port of the panel there.
+op_set() { sqlite3 "${DB_DIR}/over-panel.db" "SELECT value FROM settings WHERE key='$1' LIMIT 1" 2>/dev/null || true; }
+page_ok() { { curl -sk -m 5 --noproxy '*' "http://127.0.0.1:12054$1"; curl -sk -m 5 --noproxy '*' "https://127.0.0.1:12054$1"; } 2>/dev/null | grep -q '__ov_badge'; }
+way_ok() { iptables -t nat -S OV_PANEL_PROXY 2>/dev/null | grep -q -- "--dport $1 .*12054"; }
+UI_PORT="$(op_set webPort)"; UI_PORT="${UI_PORT:-2053}"
+UI_PATH="$(op_set webBasePath)"; UI_PATH="/${UI_PATH#/}"; UI_PATH="${UI_PATH%/}/"
+UI_PAGE=0; UI_WAY=0
+for _n in $(seq 1 15); do
+  page_ok "$UI_PATH" && UI_PAGE=1 || UI_PAGE=0
+  way_ok "$UI_PORT" && UI_WAY=1 || UI_WAY=0
+  [[ "$UI_PAGE$UI_WAY" == 11 || "$UI_PORT" == 12054 ]] && break
+  sleep 3
+done
+
 echo -e "${GREEN}Over-Panel ${LATEST_TAG} installation finished, it is running now...${PLAIN}"
 print_control_menu
+if [[ "$UI_PAGE$UI_WAY" != 11 && "$UI_PORT" != 12054 ]]; then
+  echo -e ""
+  echo -e "${RED}⚠ The panel runs, but it would show its old look:${PLAIN}"
+  if ! have nginx; then
+    echo -e "${YELLOW}  nginx could not be installed.${PLAIN}"; grep -E '^(E|W):' "$APT_LOG" 2>/dev/null | tail -n 3 || true
+  elif ! systemctl is-active --quiet nginx; then
+    echo -e "${YELLOW}  nginx does not start:${PLAIN}"; { nginx -t 2>&1 || true; } | tail -n 3
+  elif ! have iptables; then
+    echo -e "${YELLOW}  iptables could not be installed.${PLAIN}"; grep -E '^(E|W):' "$APT_LOG" 2>/dev/null | tail -n 3 || true
+  elif [[ "$UI_PAGE" == 1 ]]; then
+    echo -e "${YELLOW}  this server does not let iptables redirect port ${UI_PORT}. The new interface answers on port 12054 instead: same address, 12054 in place of ${UI_PORT}.${PLAIN}"
+  else
+    echo -e "${YELLOW}  its interface does not answer: systemctl status overpanel-online-api${PLAIN}"
+  fi
+  echo -e "${YELLOW}  Once that is solved, run this command again; clients and settings stay:${PLAIN}"
+  echo -e "  bash <(curl -Ls https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh)"
+elif [[ "$IS_UPGRADE" -eq 0 && -s "${DB_DIR}/install-result.env" ]]; then
+  echo -e "Access URL:  ${CYAN}$(sed -n 's/^ACCESS_URL=//p' "${DB_DIR}/install-result.env")${PLAIN}"
+fi

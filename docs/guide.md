@@ -35,10 +35,10 @@ Changing the cover site or making a new link stops the old link at once.
 ## A particular version
 
 ```sh
-bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh) v1.5.0
+bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/install.sh) v1.7.4
 ```
 
-Clients and settings are kept. Versions are on the [releases page](https://github.com/ibooplay/Over-Panel/releases).
+Put the number you want at the end. Without a number the newest version is installed, which is right for nearly everybody. Clients and settings are kept. Versions are on the [releases page](https://github.com/ibooplay/Over-Panel/releases).
 
 ## nginx in front of the panel
 

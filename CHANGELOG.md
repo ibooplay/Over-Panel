@@ -14,6 +14,8 @@ All notable changes to **Over-Panel** are documented in this file.
 - **Sales bot, payment buttons:** a shop that uses only some of the online gateways (TonPays, Vandar, Paystar, TON or OverPay) showed its customers no button to pay with.
 - **The old look with some VPNs:** a visitor whose VPN ends on the panel's own server came in from inside and got the bare page below the interface, which looks like an old version. He gets the new interface now, as everybody else.
 - **Updates:** the program of the Telegram proxies is kept during an update and need not be downloaded again.
+- **New servers showed the old look:** on a bare server iptables was missing, or nginx did not start (IPv6 switched off, port 80 in use, the system busy with its own updates), and the installer said nothing. It installs both now, waits for a busy system, and looks at the end whether the new interface really answers; if not, it says why. Running the update command repairs a server that has this fault.
+- **Installer takes the right package** also when its file name was changed while it was uploaded to the release. It went back to the package of 1.6.0 before.
 
 ## [v1.7.2] - 2026-12-29
 - **Clients page:** all clients in one list, without opening an inbound first. A small label on every client says which inbounds it uses; a click on the label shows only the clients of that inbound, and so does the button "All inbounds". A client on several inbounds appears once. Active and online clients come first, then the newest.
