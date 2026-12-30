@@ -19,6 +19,19 @@ apt-get install certbot -y
 certbot certonly --standalone --agree-tos --register-unsafely-without-email -d example.com
 ```
 
+## Telegram proxy
+
+1. Open **Telegram proxy** in the menu, press **New proxy** and give it a name. The first time also a port. The firewall of the server is opened on its own; if your server company has a firewall of its own, open the port there too.
+2. Send the link, or press **Connect now** on the phone. **Test** says whether Telegram opens through the proxy and whether the port is open from Iran.
+
+**Your own channel:** press **Add a sponsored channel** and follow the five steps. Telegram registers it only through its official bot [@MTProxybot](https://t.me/MTProxybot). The channel has to be public and appears within about an hour. Those who follow it already do not see it.
+
+**Through a tunnel:** all proxies use one port, so forward only that one. Then write the address of the other server under **Port and tunnel**; all links change together. Through a tunnel everybody has the same address, so the limit of people has no effect there. Give each customer a proxy of his own with traffic and days instead.
+
+**For a VPN client:** tick the inbound "Telegram" for the client. The proxy appears in his subscription and shares traffic and time with the VPN.
+
+Changing the cover site or making a new link stops the old link at once.
+
 ## A particular version
 
 ```sh
@@ -38,11 +51,13 @@ location / {
     proxy_set_header Range $http_range;
     proxy_set_header If-Range $http_if_range;
     proxy_redirect off;
-    proxy_pass http://127.0.0.1:2053;
+    proxy_pass http://127.0.0.1:12054;
 }
 ```
 
-Use the port of your panel. For subscription links under `/sub`, repeat the block with `location /sub` and make sure the path in the panel settings is the same.
+`12054` is the panel with its interface. The port of the panel itself (`2053`) only has the bare page when it is asked from inside the server, which looks like an old version. If the panel has a certificate, write `https://127.0.0.1:12054`. For subscription links, repeat the block with the path from the panel settings, for example `location /sub`, and port `12096`.
+
+The same goes for a tunnel: forward to port `12054` of the server abroad.
 
 ## Services
 

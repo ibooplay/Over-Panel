@@ -2,6 +2,19 @@
 
 All notable changes to **Over-Panel** are documented in this file.
 
+## [v1.7.4] - 2026-12-31
+- **Telegram proxy:** a new page in the menu. A proxy needs a name and is ready in a few seconds, with a link, a QR code, a button that connects at once and one that shares it in Telegram. Like a client, every proxy has its own link, traffic, end date and number of people at the same time, and shows who is online: people and connections.
+- **One port for all proxies:** the port is asked for once and every further proxy goes to the same one, so a tunnel needs one port only. The address in the links is set in one place, "Port and tunnel", and changes for all of them together.
+- **Sponsored channel:** your own channel at the top of the chats of everyone on the proxy. A window leads through the official bot of Telegram step by step, and the panel then counts how the channel grows: members now, today and since it is shown.
+- **Proxy for a VPN client:** tick the inbound "Telegram" for a client and he gets a proxy too, in his subscription, with traffic and time shared.
+- **Test of a proxy:** checks Telegram through the proxy, whether the port is open from several cities in Iran, and the way of the sponsored channel. It tells a port that is closed on the server from one that is filtered in Iran.
+- **Firewall:** the port of a proxy is opened in ufw, firewalld or iptables on its own and closed again when the proxy is deleted. Rules made by the owner are left alone.
+- **Clock of phones:** a phone whose clock was more than 3 seconds off, or on a slow line, was turned away by the proxy. 2 minutes are allowed now, as in the official proxy of Telegram.
+- **Sales bot, TonPays:** a new gateway for card payments. When TonPays has approved the shop for it, card number and amount are shown in the chat of the bot, otherwise the customer gets their payment page. An order is delivered only after TonPays itself confirms the payment, also when the customer has closed everything.
+- **Sales bot, payment buttons:** a shop that uses only some of the online gateways (TonPays, Vandar, Paystar, TON or OverPay) showed its customers no button to pay with.
+- **The old look with some VPNs:** a visitor whose VPN ends on the panel's own server came in from inside and got the bare page below the interface, which looks like an old version. He gets the new interface now, as everybody else.
+- **Updates:** the program of the Telegram proxies is kept during an update and need not be downloaded again.
+
 ## [v1.7.2] - 2026-12-29
 - **Clients page:** all clients in one list, without opening an inbound first. A small label on every client says which inbounds it uses; a click on the label shows only the clients of that inbound, and so does the button "All inbounds". A client on several inbounds appears once. Active and online clients come first, then the newest.
 - **Inbounds by ticks:** when a client is created the inbounds are ticked in a list with protocol and port, with a search field on servers with many inbounds. The button "Inbounds" in the details of a client changes them later with the same list.

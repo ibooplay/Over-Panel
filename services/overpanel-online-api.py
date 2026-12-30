@@ -310,7 +310,7 @@ def badge_version():
         build = int(os.path.getmtime(JS_PATH))
     except OSError:
         build = 0
-    return f"v{ver or '1.7.2'}-{build}"
+    return f"v{ver or '1.7.4'}-{build}"
 
 
 # one line for every app that fetches its subscription: overpanel-sessions.py takes the name of the device from it
@@ -441,7 +441,7 @@ def build_nginx_conf(cfg, wg_sids):
     client_max_body_size 100m;
 
     # below the base path too, because the cookie of the login is only sent there
-    location ~ "^/(?:[^/]+/)*__ov_(?<ovk>onlines|multiplier|notes|sessions|split)$" {{
+    location ~ "^/(?:[^/]+/)*__ov_(?<ovk>onlines|multiplier|notes|sessions|split|tgproxy)$" {{
         proxy_pass http://127.0.0.1:{API_PORT}/__ov_$ovk$is_args$args;
         proxy_read_timeout 180s;
         proxy_set_header Host $http_host;
@@ -701,12 +701,40 @@ def reset_direct(tool, panel_port):
         return
     nat = run_cmd([tool, "-t", "nat", "-S", "OV_PANEL_PROXY"])
     ok = nat.returncode == 0 and f"--dport {panel_port} -j REDIRECT" in nat.stdout and run_cmd([tool, "-t", "nat", "-C", "PREROUTING", "-j", "OV_PANEL_PROXY"]).returncode == 0
-    cur = [l for l in run_cmd([tool, "-t", "filter", "-S", "OV_PANEL_IN"]).stdout.splitlines() if "tcp-reset" in l]
+    cur = [l for l in run_cmd([tool, "-t", "filter", "-S", "OV_PANEL_IN"]).stdout.splitlines() if "tcp-reset" in l and "! -i lo" in l]
     for l in cur:
         if not ok or f"--dport {panel_port} " not in l:
             run_cmd([tool, "-t", "filter", "-D", "OV_PANEL_IN"] + l.split()[2:])
     if ok and not any(f"--dport {panel_port} " in l for l in cur):
         run_cmd([tool, "-t", "filter", "-A", "OV_PANEL_IN", "!", "-i", "lo", "-p", "tcp", "--dport", str(panel_port), "-j", "REJECT", "--reject-with", "tcp-reset"])
+
+
+def ensure_local_proxy(tool, ports):
+    """Somebody whose VPN ends on this very server comes to the panel from inside, where the redirect above does not reach, and got the
+    bare page: it looks like an old version. So the same redirect for connections to this server's own public addresses. nginx itself
+    asks at 127.0.0.1, which is left alone; a panel that listens on another address has no such rule (nginx would ask itself)."""
+    if run_cmd(["which", tool]).returncode != 0:
+        return
+    lo = "127.0.0.0/8" if tool == "iptables" else "::1/128"
+    want = [["!", "-d", lo, "-p", "tcp", "-m", "addrtype", "--dst-type", "LOCAL", "-m", "tcp", "--dport", str(a), "-j", "REDIRECT", "--to-ports", str(b)] for a, b in ports]
+    if want:
+        run_cmd([tool, "-t", "nat", "-N", "OV_PANEL_LOCAL"])
+    cur = [l for l in run_cmd([tool, "-t", "nat", "-S", "OV_PANEL_LOCAL"]).stdout.splitlines() if l.startswith("-A ")]
+    if len(cur) != len(want) or any(run_cmd([tool, "-t", "nat", "-C", "OV_PANEL_LOCAL"] + r).returncode != 0 for r in want):
+        run_cmd([tool, "-t", "nat", "-F", "OV_PANEL_LOCAL"])
+        for r in want:
+            run_cmd([tool, "-t", "nat", "-A", "OV_PANEL_LOCAL"] + r)
+    if want and run_cmd([tool, "-t", "nat", "-C", "OUTPUT", "-p", "tcp", "-j", "OV_PANEL_LOCAL"]).returncode != 0:
+        run_cmd([tool, "-t", "nat", "-I", "OUTPUT", "1", "-p", "tcp", "-j", "OV_PANEL_LOCAL"])
+    # a connection from before the rule goes on with the bare page: closed once, and the browser opens a new one
+    ok = [r for r in want if run_cmd([tool, "-t", "nat", "-C", "OV_PANEL_LOCAL"] + r).returncode == 0]
+    rej = [["-i", "lo", "!", "-d", lo, "-p", "tcp", "-m", "tcp", "--dport", r[r.index("--dport") + 1], "-j", "REJECT", "--reject-with", "tcp-reset"] for r in ok[:1]]
+    for l in run_cmd([tool, "-t", "filter", "-S", "OV_PANEL_IN"]).stdout.splitlines():
+        if "tcp-reset" in l and " -i lo " in l and "! -i lo" not in l and not (rej and f"--dport {rej[0][rej[0].index('--dport') + 1]} " in l):
+            run_cmd([tool, "-t", "filter", "-D", "OV_PANEL_IN"] + l.split()[2:])
+    for r in rej:
+        if run_cmd([tool, "-t", "filter", "-C", "OV_PANEL_IN"] + r).returncode != 0:
+            run_cmd([tool, "-t", "filter", "-A", "OV_PANEL_IN"] + r)
 
 
 def ensure_wg_accounting(wg_ports):
@@ -978,6 +1006,9 @@ def sync_proxy():
         ensure_iptables_proxy("ip6tables", cfg["port"], cfg["sub_port"])
         reset_direct("iptables", cfg["port"])
         reset_direct("ip6tables", cfg["port"])
+        inside = [(a, b) for a, b, at in ((cfg["port"], PROXY_PORT, cfg["listen"]), (cfg["sub_port"], SUB_PROXY_PORT, cfg["sub_listen"])) if at == "127.0.0.1" and a and a != b]
+        ensure_local_proxy("iptables", inside[:1] if len(inside) > 1 and inside[0][0] == inside[1][0] else inside)
+        ensure_local_proxy("ip6tables", inside[:1] if len(inside) > 1 and inside[0][0] == inside[1][0] else inside)
         LAST_STATE.update({
             "port": cfg["port"], "listen": cfg["listen"], "cert": cfg["cert"], "key": cfg["key"],
             "sub_port": cfg["sub_port"], "sub_path": cfg["sub_path"],
@@ -1114,6 +1145,46 @@ def panel_call(path, body):
         return m.panel_api(conn, path, body)
     finally:
         conn.close()
+
+
+TGP_PY = os.path.join(os.path.dirname(RESELLER_PY), "overpanel-tgproxy.py")
+TGP_MOD = {"key": None, "mod": None}
+
+
+def tgproxy_module():
+    st = os.stat(TGP_PY)
+    key = (st.st_mtime_ns, st.st_size)
+    with RESELLER_MOD_LOCK:
+        if TGP_MOD["key"] != key:
+            spec = importlib.util.spec_from_file_location("ov_tgproxy", TGP_PY)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            TGP_MOD.update(key=key, mod=m)
+        return TGP_MOD["mod"]
+
+
+def tgproxy_request(h):
+    """Telegram proxies: {"act": "state" | "port" | "free" | "test" | "reach", …}"""
+    if not _ov_tm_verify_admin(h) or h.headers.get("X-Requested-With") != "XMLHttpRequest":
+        return _ov_tm_json_reply(h, 403, {"ok": False, "error": "unauthorized"})
+    try:
+        q = json.loads(h.rfile.read(min(int(h.headers.get("Content-Length") or 0), 4000)) or b"{}")
+        return _ov_tm_json_reply(h, 200, tgproxy_module().handle(q, get_public_ip, lambda a, p: direct_module().reach_from_iran(a, p, abroad=True)))
+    except Exception as e:
+        return _ov_tm_json_reply(h, 500, {"ok": False, "error": type(e).__name__})
+
+
+def tgproxy_loop():
+    """The ports of the Telegram proxies in the firewall, how many people may use them at the same time, and how their channels grow."""
+    while True:
+        busy = False
+        try:
+            tgproxy_module().ports()
+            busy = tgproxy_module().guard()
+            tgproxy_module().watch()
+        except Exception as e:
+            print("tgproxy:", type(e).__name__, e, flush=True)
+        time.sleep(3 if busy else 12)
 
 
 def split_request(h):
@@ -2240,10 +2311,31 @@ _OV_MTG_URL = "https://github.com/mhsanaei/mtg-multi/releases/download/v1.17.0/m
 _OV_MTG_SUM = {"amd64": "583eeb93790e60c6b8472aabce7256a2f24d944e7a774bb023eab123bb4b8c1d", "arm64": "1f5d62e78a421dd38339e985667500144b056dd938c3101409d05db5ab4f42e3"}
 
 
+# The panel starts this file instead of the program. A phone whose clock is 3 seconds wrong, or whose first packet is that late, was
+# answered like a stranger ("unavailable"); the official proxy of Telegram allows 2 minutes. The name in the process list stays.
+_OV_MTG_SH = '''#!/bin/bash
+for f in "$@"; do case "$f" in *.toml) grep -q "^tolerate-time-skewness" "$f" || sed -i '1i tolerate-time-skewness = "2m"' "$f";; esac; done
+exec -a "$0" "$(dirname "$0")/mtg-multi-{a}" "$@"
+'''
+
+
+def _ov_mtg_front(exe, arch):
+    with open(exe + ".tmp", "w", encoding="ascii") as f:
+        f.write(_OV_MTG_SH.replace("{a}", arch))
+    os.chmod(exe + ".tmp", 0o755)
+    os.replace(exe + ".tmp", exe)
+
+
 def _ov_mtg_tick():
     arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(os.uname().machine)
-    exe = os.path.join(os.path.dirname(_OV_KX_CFG), f"mtg-linux-{arch}")
-    if not arch or os.path.isfile(exe) or time.time() < _OV_MTG["at"]:
+    if not arch:
+        return
+    exe, real = (os.path.join(os.path.dirname(_OV_KX_CFG), f"mtg-{n}-{arch}") for n in ("linux", "multi"))
+    if os.path.isfile(exe) and os.path.getsize(exe) > 65536:   # the program itself, from before
+        os.replace(exe, real)
+        _ov_mtg_front(exe, arch)
+        subprocess.run(["pkill", "-f", r"mtg-linux-[a-z0-9]+ run .*mtproto/mtg-"], capture_output=True, timeout=10)   # the panel starts them again
+    if os.path.isfile(exe) and os.path.isfile(real) or time.time() < _OV_MTG["at"]:
         return
     con = sqlite3.connect(DB_URI, uri=True, timeout=10.0)
     try:
@@ -2260,10 +2352,11 @@ def _ov_mtg_tick():
             raise ValueError("wrong file")
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as z:
             body = z.extractfile(next(m for m in z.getmembers() if m.isfile() and m.name.endswith("/mtg-multi"))).read()
-        with open(exe + ".tmp", "wb") as f:
+        with open(real + ".tmp", "wb") as f:
             f.write(body)
-        os.chmod(exe + ".tmp", 0o755)
-        os.replace(exe + ".tmp", exe)
+        os.chmod(real + ".tmp", 0o755)
+        os.replace(real + ".tmp", real)
+        _ov_mtg_front(exe, arch)
     except Exception:
         if _OV_MTG["tries"] == 1:
             _ov_kx_note("mtproto", why="download")
@@ -2553,6 +2646,8 @@ class Handler(BaseHTTPRequestHandler):
             return reseller_sessions(self)
         if path == "/__ov_split":
             return split_request(self)
+        if path == "/__ov_tgproxy":
+            return tgproxy_request(self)
         if path == '/__ov_notes':
             if not _ov_tm_verify_admin(self):
                 return _ov_tm_json_reply(self, 403, {"ok": False, "error": "unauthorized"})
@@ -2792,5 +2887,6 @@ if __name__ == "__main__":
     threading.Thread(target=_ov_wp_loop, daemon=True).start()
     threading.Thread(target=_ov_kx_loop, daemon=True).start()
     threading.Thread(target=sessions_loop, daemon=True).start()
+    threading.Thread(target=tgproxy_loop, daemon=True).start()
     _ov_v65_start_ep_port_watcher()
     ThreadingHTTPServer(("127.0.0.1", API_PORT), Handler).serve_forever()

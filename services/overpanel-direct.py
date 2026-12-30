@@ -2184,17 +2184,20 @@ def _web_json(url, timeout=8):
 IRAN_NODES = {"ir1.node.check-host.net": "Tehran", "ir3.node.check-host.net": "Shiraz", "ir4.node.check-host.net": "Tabriz", "ir5.node.check-host.net": "Esfahan", "ir6.node.check-host.net": "Karaj"}
 
 
-def reach_from_iran(host, port, wait=14):
-    """Asks the check-host.net servers in Iran to open host:port. → {"ok": True, "open": [cities], "closed": [cities]}"""
-    nodes = dict(IRAN_NODES)
+def reach_from_iran(host, port, wait=14, abroad=False):
+    """Asks the check-host.net servers in Iran to open host:port. → {"ok": True, "open": [cities], "closed": [cities]}
+    With abroad also three in Europe: {"abroad": True | False | None}, which tells a closed port from a filtered one."""
+    nodes, far = dict(IRAN_NODES), []
     try:
-        got = {k: v["location"][2] for k, v in _web_json("https://check-host.net/nodes/hosts", 6)["nodes"].items() if v["location"][0] == "ir"}
+        all_ = _web_json("https://check-host.net/nodes/hosts", 6)["nodes"]
+        got = {k: v["location"][2] for k, v in all_.items() if v["location"][0] == "ir"}
         nodes = got or nodes
+        far = [k for k, v in all_.items() if v["location"][0] in ("de", "nl", "fr")][:3] if abroad else []
     except Exception:
         pass
     h = f"[{host}]" if ":" in host else host
     try:
-        a = _web_json("https://check-host.net/check-tcp?" + urllib.parse.urlencode([("host", f"{h}:{int(port)}")] + [("node", n) for n in list(nodes)[:8]]))
+        a = _web_json("https://check-host.net/check-tcp?" + urllib.parse.urlencode([("host", f"{h}:{int(port)}")] + [("node", n) for n in list(nodes)[:8] + far]))
         asked, end, res = list(a["nodes"]), time.time() + wait, {}
         while time.time() < end:
             time.sleep(1.5)
@@ -2203,10 +2206,12 @@ def reach_from_iran(host, port, wait=14):
                 break
     except Exception as e:
         return {"ok": False, "error": type(e).__name__}
+    out = [isinstance(res[n][0], dict) and res[n][0].get("time") is not None for n in far if n in res]
+    res = {n: v for n, v in res.items() if n not in far}
     city = lambda n: nodes.get(n) or a["nodes"][n][2]
     good = [city(n) for n, v in res.items() if isinstance(v[0], dict) and v[0].get("time") is not None]
     bad = [city(n) for n, v in res.items() if city(n) not in good]
-    return {"ok": bool(res), "open": sorted(good), "closed": sorted(bad)}
+    return dict({"ok": bool(res), "open": sorted(good), "closed": sorted(bad)}, **({"abroad": any(out) if out else None} if abroad else {}))
 
 
 def _xray_api_port():

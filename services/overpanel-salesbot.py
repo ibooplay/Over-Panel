@@ -1246,7 +1246,7 @@ def action_rewebhook(payload):
 # The bot files are edited in place (each change is checked first and undone if anything fails), so custom
 # changes in the installed bot stay as they are. The code, the username and the password live in the database.
 # =====================================================================================================
-WEB_VER = "10"
+WEB_VER = "14"
 WEB_MARK = os.path.join(DATA_DIR, "op-web-panel.ver")
 
 WEB_MASTER_PHP = """
@@ -1732,7 +1732,7 @@ const OP_GATES = [
     'zarinpal' => ['زرین‌پال', 'payment.zarinpal.com'], 'nextpay' => ['نکست‌پی', 'nextpay.org'], 'zibal' => ['زیبال', 'gateway.zibal.ir'],
     'aqaye' => ['آقای پرداخت', 'panel.aqayepardakht.ir'], 'vandar' => ['وندار', 'ipg.vandar.io'], 'paystar' => ['پی‌استار', 'core.paystar.ir'],
     'bitpay' => ['بیت‌پی', 'bitpay.ir'], 'nowpayment' => ['NowPayments', 'api.nowpayments.io'], 'plisio' => ['Plisio', 'api.plisio.net'],
-    'pm' => ['پرفکت مانی', 'perfectmoney.com'], 'weswap' => ['درگاه ارزی ریالی', 'changeto.technology'],
+    'tonpays' => ['تون‌پیز', 'api.tonpays.org'], 'pm' => ['پرفکت مانی', 'perfectmoney.com'], 'weswap' => ['درگاه ارزی ریالی', 'changeto.technology'],
 ];
 /** Services that closed for good or are down until further notice, shown to the owner next to the gateway. */
 const OP_GATES_NOTE = ['pm' => 'پرفکت مانی از فوریه ۲۰۲۵ تعطیل شده است', 'plisio' => 'Plisio از نوامبر ۲۰۲۶ بعد از هک از دسترس خارج است'];
@@ -1792,6 +1792,13 @@ function op_pay_start(array $pay, array $keys, $type)
     $back = $botUrl . "pay/back.php?$gate&hash_id=$hash";
     $id = ''; $to = ''; $say = '';
     if ($toman <= 0) { showForm('مبلغ این پرداخت درست نیست؛ از داخل ربات دوباره شروع کنید.'); return true; }
+    if ($gate === 'tonpays') {
+        [$to, $why, $busy] = op_tp_open($pay, $back, $botUrl . 'pay/back.php?tonpays&ipn=1') + [2 => false];
+        if ($to !== '') { header('Location: ' . $to); return true; }
+        op_pay_alert($gate, $why);
+        showForm($toman < OP_TP_MIN || $toman > OP_TP_MAX ? 'این درگاه برای مبلغ ' . number_format(OP_TP_MIN) . ' تا ' . number_format(OP_TP_MAX) . ' تومان است؛ روش دیگری را انتخاب کنید.' : ($busy ? 'ظرفیت این درگاه همین حالا پر است. یک دقیقه بعد دوباره دکمه پرداخت را بزنید یا روش دیگری را انتخاب کنید.' : 'اتصال به درگاه تون‌پیز ناموفق بود. مبلغی از حساب شما کم نشده است؛ درگاه دیگری را انتخاب کنید یا کمی بعد دوباره امتحان کنید.'));
+        return true;
+    }
     switch ($gate) {
         case 'zarinpal':
             [$code, $r, , $err] = op_pay_http('https://payment.zarinpal.com/pg/v4/payment/request.json', ['merchant_id' => $k('zarinpal'), 'amount' => $rial, 'callback_url' => $back, 'description' => $type, 'metadata' => ['order_id' => $hash]]);
@@ -1946,6 +1953,7 @@ function op_pay_back()
     $gate = ''; foreach (OP_GATES as $g => $x) if (isset($_GET[$g])) { $gate = $g; break; }
     if ($gate === '' || $gate === 'pm' || $gate === 'weswap') return false;
     $title = 'درگاه ' . OP_GATES[$gate][0]; $in = $_POST + $_GET; $ipn = isset($_GET['ipn']); $hash = (string)($_GET['hash_id'] ?? '');
+    if ($gate === 'tonpays') { op_tp_back($ipn, $hash); return true; }
     if ($gate === 'nowpayment') {
         if ($ipn) { $b = json_decode((string)file_get_contents('php://input'), true); if (is_array($b)) $in = $b + $in; $hash = (string)($in['order_id'] ?? ''); }
         elseif ($hash === '' && !empty($in['NP_id'])) {   // links made before this version carry only the payment number
@@ -1991,6 +1999,7 @@ function op_pay_cron()
 {
     global $paymentKeys;
     op_gate_scan();
+    try { op_tp_cron(); } catch (Throwable $e) { error_log('tonpays: ' . $e->getMessage()); }
     $due = op_pay_store('op_pay_open.json', function (&$d) {
         $o = []; $now = time(); $at = [180, 420, 900, 1800, 3300];
         foreach ($d as $h => $x) {
@@ -2015,6 +2024,377 @@ function op_pay_cron()
         if (ov_complete_pay((string)$hash, $gate)) op_pay_store('op_pay_open.json', function (&$d) use ($hash) { unset($d[$hash]); });
         else error_log("payment $hash: confirmed by $gate, but the bot could not open its own address to finish it; it tries again");
     }
+}
+
+/* ------------------------------------------------------------------ TonPays (card to card, API v2, amounts in rial) */
+
+/**
+ * The customer pays by card on the page of TonPays and somebody there looks at the receipt, so the answer can come hours later.
+ * That is why every invoice is kept in its own list until it is settled: it does not depend on the customer coming back, on the
+ * payment row staying where it is, or on another gateway being tried for the same order in between.
+ * An invoice counts as paid only when TonPays itself says so to a question asked from here.
+ */
+const OP_TP = 'https://api.tonpays.org/api/v2/invoices/';
+const OP_TP_MIN = 10000;
+const OP_TP_MAX = 10000000;
+const OP_TP_SAY = [
+    'invalid_api_key' => 'کلید API تون‌پیز اشتباه است', 'not_authenticated' => 'کلید API تون‌پیز اشتباه است', 'merchant_not_approved' => 'فروشگاه شما در تون‌پیز هنوز تأیید نشده است',
+    'merchant_suspended' => 'فروشگاه شما در تون‌پیز معلق شده است', 'merchant_inactive' => 'فروشگاه شما در تون‌پیز غیرفعال است', 'account_banned' => 'حساب شما در تون‌پیز مسدود شده است',
+    'amount_below_minimum' => 'مبلغ از حداقل تون‌پیز کمتر است', 'amount_above_maximum' => 'مبلغ از سقف تون‌پیز بیشتر است', 'invoice_creation_disabled' => 'ساخت فاکتور در تون‌پیز فعلاً بسته است',
+    'payable_amount_unavailable' => 'تون‌پیز برای این مبلغ فعلاً کارت آزاد ندارد', 'payment_card_unavailable' => 'تون‌پیز فعلاً کارت آزاد ندارد', 'throttled' => 'تعداد درخواست‌ها به تون‌پیز زیاد شده است',
+    'validation_failed' => 'تون‌پیز اطلاعات فاکتور را قبول نکرد',
+];
+const OP_TP_BUSY = ['payable_amount_unavailable', 'payment_card_unavailable', 'throttled', 'invoice_creation_disabled'];
+
+function op_tp_why($code, $r, $err)
+{
+    $c = (string)($r['code'] ?? '');
+    return OP_TP_SAY[$c] ?? ($c !== '' ? 'تون‌پیز قبول نکرد (' . preg_replace('/[^\w-]/', '', $c) . ')' : op_pay_why($code, $err));
+}
+function op_tp_key() { global $paymentKeys; $k = $paymentKeys; if (!isset($k['tonpays']) && function_exists('ov_json_setting')) $k = ov_json_setting('PAYMENT_KEYS'); return trim((string)($k['tonpays'] ?? '')); }
+function op_tp_ask($id, $timeout = 15) { return op_pay_http(OP_TP . rawurlencode($id) . '/', null, ['X-API-Key: ' . op_tp_key(), 'Accept: application/json'], $timeout); }
+/** The invoice of an answer, or null. */
+function op_tp_inv($r) { $d = $r['data'] ?? null; return ($r['success'] ?? null) === true && is_array($d) && preg_match('/^[A-Za-z0-9_-]{1,128}$/', (string)($d['invoice_id'] ?? '')) ? $d : null; }
+/** Only pages of TonPays itself are ever opened for the customer. */
+function op_tp_link(array $d, $only = '')
+{
+    foreach (['web_invoice_url' => '~^https://pay\.tonpays\.org/[^\s"\'<>]+$~', 'bot_invoice_url' => '~^https://t\.me/TonPaysInvoiceApp\?[^\s"\'<>]+$~i'] as $k => $re) if (($only === '' || $only === $k) && preg_match($re, (string)($d[$k] ?? ''))) return $d[$k];
+    return '';
+}
+function op_tp_list(callable $fn) { return op_pay_store('op_tonpays.json', $fn); }
+function op_tp_set($id, array $v) { op_tp_list(function (&$d) use ($id, $v) { if (!isset($d[$id])) return; $d[$id] = $v + $d[$id]; if (!empty($d[$id]['done'])) $d[$id]['row'] = ['user_id' => $d[$id]['row']['user_id'] ?? '']; }); }
+/** Is the price of this order one that TonPays takes? */
+function op_tp_fits($hash) { $p = op_pay_row((string)$hash); return $p && (int)$p['price'] >= OP_TP_MIN && (int)$p['price'] <= OP_TP_MAX; }
+
+function op_tp_url($u) { return preg_match('~^https://(?:[a-z0-9-]+\.)*tonpays\.org/[^\s"\'<>]*$~i', (string)$u) ? (string)$u : ''; }
+/** The page where the customer gets money back; empty while there is none to return. */
+function op_tp_refund(array $d) { return op_tp_url($d['web_refund_url'] ?? ''); }
+/** Large amounts ask the customer for his identity first; after too many wrong answers that invoice can never be paid. */
+function op_tp_blocked(array $d) { return ($d['status'] ?? '') === 'pending' && ($d['verification']['status'] ?? '') === 'blocked'; }
+
+/** One order gets one invoice: two presses at the same moment wait for each other. */
+function op_tp_lock($hash) { $h = @fopen(op_pay_file('op_tp' . (crc32($hash) % 8) . '.lock'), 'c'); if ($h) flock($h, LOCK_EX); return $h; }
+/** May the card be asked for, to show it in the bot itself («درگاه اختصاصی», approved by TonPays for each shop)? After a no it is tried again ten minutes later. */
+function op_tp_own($no = false)
+{
+    $k = substr(md5(op_tp_key()), 0, 8);
+    return op_pay_store('op_tp_own.json', function (&$d) use ($no, $k) { if ($no) $d = ['k' => $k, 'no' => time()]; return ($d['k'] ?? '') !== $k || ($d['no'] ?? 0) < time() - 600; });
+}
+/** [address of the payment page, what went wrong, only busy for a moment, number of the invoice, the invoice when it is new]. $chat: the customer pays in the chat of the bot. */
+function op_tp_open(array $pay, $back, $ipn, $chat = false)
+{
+    $toman = (int)$pay['price']; $hash = (string)$pay['hash_id']; $lock = op_tp_lock($hash);
+    if ($toman < OP_TP_MIN || $toman > OP_TP_MAX) return ['', 'مبلغ باید بین ' . number_format(OP_TP_MIN) . ' و ' . number_format(OP_TP_MAX) . ' تومان باشد'];
+    // the button pressed twice opens the same invoice again: two cards for one order would end in two transfers
+    $old = op_tp_list(function (&$d) use ($hash) { $o = null; foreach ($d as $i => $x) if (($x['h'] ?? '') === $hash && empty($x['done']) && $x['t'] > time() - 172800) $o = ['i' => (string)$i] + $x; return $o; });
+    if ($old) {
+        [$code, $r, , $err] = op_tp_ask($old['i']); $d = op_tp_inv($r);
+        if ($d && $d['status'] === 'approved') return [$back, '', false, $old['i'], null];
+        if ($d && !op_tp_blocked($d) && ($d['status'] !== 'pending' || (int)$old['p'] === $toman) && in_array($d['status'], ['pending', 'processing', 'need_action_less', 'need_action_more'], true)) return [op_tp_link($d) ?: $old['u'], '', false, $old['i'], null];
+        if (!$d && $code !== 404 && $old['t'] > time() - 3000) return [$old['u'], '', false, $old['i'], null];
+    }
+    $oid = 'OP' . strtoupper(bin2hex(random_bytes(8)));
+    $q = ['order_id' => $oid, 'amount' => $toman * 10, 'payer' => (string)$pay['user_id'], 'callback_url' => $ipn, 'return_url' => $back, 'expiration_minutes' => 60];
+    $own = $chat && op_tp_own(); if ($own) $q += ['mode' => 'custom', 'source' => 'telegram'];
+    [$code, $r, , $err] = op_pay_http(OP_TP, $q, ['X-API-Key: ' . op_tp_key()]);
+    if ($own && in_array($r['code'] ?? '', ['custom_gateway_not_approved', 'custom_gateway_required'], true)) { op_tp_own(true); $own = false; unset($q['mode'], $q['source']); [$code, $r, , $err] = op_pay_http(OP_TP, $q, ['X-API-Key: ' . op_tp_key()]); }
+    $d = op_tp_inv($r);
+    // the answer was lost on the way: the invoice may exist, so it is looked up by our own number instead of making a second one
+    if (!$d && (!$code || $code >= 500 || ($r['code'] ?? '') === 'order_id_already_used')) { [$c2, $r2] = op_tp_ask($oid); if ($d = op_tp_inv($r2)) $r = $r2; }
+    if (!$d) return ['', op_tp_why($code, $r, $err), in_array($r['code'] ?? '', OP_TP_BUSY, true)];
+    $to = op_tp_link($d);
+    if ((string)($d['order_id'] ?? '') !== $oid || ($d['currency'] ?? '') !== 'IRR' || (int)($d['amount'] ?? 0) !== $toman * 10 || $to === '') return ['', 'جواب تون‌پیز با این سفارش جور نبود'];
+    $id = (string)$d['invoice_id'];
+    $kept = op_tp_list(function (&$l) use ($id, $oid, $hash, $toman, $to, $pay, $own) {
+        foreach ($l as $i => $x) if ($x['t'] < time() - 1209600) unset($l[$i]);
+        if (count($l) > 3000) $l = array_slice($l, -2500, null, true);
+        $l[$id] = ['h' => $hash, 'o' => $oid, 'p' => $toman, 'u' => $to, 't' => time(), 'n' => time() + 60, 'row' => $pay] + ($own ? ['c' => 1] : []); return true;
+    });
+    if (!$kept) return ['', 'پرونده‌ی فاکتور روی سرور ذخیره نشد (فضای دیسک یا دسترسی پوشه را ببینید)'];
+    return [$to, '', false, $id, $d];
+}
+/** Asks TonPays about one invoice: ['ok'|'wait'|'less'|'more'|'no'|'blocked'|'unsure'|'odd', reason, invoice]. */
+function op_tp_look($id, array $x, $timeout = 15)
+{
+    [$code, $r, , $err] = op_tp_ask($id, $timeout); $d = op_tp_inv($r);
+    if (!$d) return ['unsure', op_tp_why($code, $r, $err), []];
+    $rial = (int)$x['p'] * 10; $s = (string)($d['status'] ?? '');
+    if ((string)$d['invoice_id'] !== (string)$id || (string)($d['order_id'] ?? '') !== $x['o'] || ($d['currency'] ?? '') !== 'IRR' || (int)($d['amount'] ?? 0) !== $rial) return ['odd', 'مشخصات فاکتور با سفارش یکی نیست', $d];
+    if ($s === 'approved') return ['ok', '', $d];   // final at TonPays, also when somebody there confirmed it by hand
+    if (op_tp_blocked($d)) return ['blocked', '', $d];
+    $m = ['pending' => 'wait', 'processing' => 'wait', 'need_action_less' => 'less', 'need_action_more' => 'more', 'rejected' => 'no', 'cancelled' => 'no', 'expired' => 'no'];
+    return [$m[$s] ?? 'wait', $s === 'rejected' ? trim((string)($d['rejection']['user_message'] ?? '')) : '', $d];
+}
+/** The order of a paid invoice, ready to be delivered; null when there is nothing left to do. */
+function op_tp_ready($id, array $x)
+{
+    global $connection;
+    // the page of the customer, the message of TonPays and the every-minute job can get here together: only one of them is the first
+    $first = op_tp_list(function (&$d) use ($id) { if (!isset($d[$id])) return true; $f = empty($d[$id]['ok']); $d[$id]['ok'] = 1; return $f; });
+    if ($first && !empty($x['b'])) { op_tp_show($id, $x, op_tp_view($id, $x, 'ok', '', [])); if (function_exists('ov_q')) ov_q("UPDATE users SET step='none' WHERE userid=? AND step=?", 'ss', (string)($x['row']['user_id'] ?? ''), 'ovTpR_' . $id); }
+    $p = op_pay_row($x['h']);
+    if (!$p && is_array($x['row'] ?? null)) {   // the bot removes an unpaid order when the customer starts a new one, but this one has been paid for
+        $row = $x['row']; unset($row['id']); $row['state'] = 'pending'; $row['price'] = (int)$x['p']; $c = array_keys($row); $v = array_values(array_map(function ($a) { return $a === null ? null : (string)$a; }, $row));
+        $st = $connection->prepare('INSERT INTO `pays` (`' . implode('`,`', $c) . '`) VALUES (' . implode(',', array_fill(0, count($c), '?')) . ')'); $st->bind_param(str_repeat('s', count($v)), ...$v); $st->execute(); $st->close();
+        $p = op_pay_row($x['h']);
+    }
+    if (!$p) { op_tp_tell($id, $x, 'سفارش این پرداخت در ربات پیدا نشد؛ دستی بررسی کنید.'); return null; }
+    if (in_array($p['state'], ['paid', 'approved', 'paid_with_wallet'], true)) {
+        if ($first) op_tp_tell($id, $x, 'این سفارش قبلاً با روش دیگری هم پرداخت و تحویل شده بود؛ مشتری دو بار پول داده است.');
+        op_tp_set($id, ['done' => 1]); return null;
+    }
+    if ((int)$p['price'] > $x['p'] + max(2000, $x['p'] * .02)) { op_tp_tell($id, $x, 'مبلغ سفارش بعد از ساخت فاکتور بیشتر شده بود (' . number_format((int)$p['price']) . ' تومان)؛ خودکار تحویل نشد.'); return null; }
+    $st = $connection->prepare("UPDATE `pays` SET `price` = ?, `state` = 'pending' WHERE `id` = ? AND `state` NOT IN ('paid','approved','paid_with_wallet')"); $n = (int)$x['p']; $st->bind_param('ii', $n, $p['id']); $st->execute(); $st->close();
+    return op_pay_row($x['h']);
+}
+/** To the owner, once for each invoice. */
+function op_tp_tell($id, array $x, $why)
+{
+    global $admin;
+    op_tp_set($id, ['done' => 1]);
+    if (!empty($x['done']) || empty($admin) || !function_exists('sendMessage')) return;
+    sendMessage("⚠️ پرداخت تون‌پیز نیاز به بررسی دارد\n\n" . $why . "\n\nشماره فاکتور تون‌پیز: " . $id . "\nمبلغ: " . number_format((int)$x['p']) . " تومان\nآیدی مشتری: " . ($x['row']['user_id'] ?? '') . "\nکد سفارش: " . $x['h'], null, null, $admin);
+}
+/** Notes the state the customer knows about; false when it is not a new one. */
+function op_tp_mark($id, $s, array $d)
+{
+    $st = (string)($d['status'] ?? ''); $v = (string)($d['verification']['status'] ?? '');
+    $now = $st . ($s === 'less' ? ':' . (int)($d['remaining_amount'] ?? 0) : '') . ($s === 'blocked' ? ':blocked' : ($st === 'pending' && $v === 'verified' ? ':verified' : ''));
+    return op_tp_list(function (&$l) use ($id, $now) { if (!isset($l[$id]) || ($l[$id]['s'] ?? '') === $now) return false; $l[$id]['s'] = $now; return true; });
+}
+/** What the customer has to do, sent to him once for each change. */
+function op_tp_news($id, array $x, $s, $why, array $d)
+{
+    $st = (string)($d['status'] ?? ''); $sum = number_format(abs((int)($d['remaining_amount'] ?? 0)) / 10);
+    if (!op_tp_mark($id, $s, $d)) return;
+    if (!empty($x['b'])) { op_tp_show($id, $x, op_tp_view($id, $x, $s, $why, $d), in_array($s, ['less', 'more', 'blocked'], true) || $st === 'rejected' || $st === 'pending'); return; }
+    $uid = $x['row']['user_id'] ?? ''; if (!$uid || !function_exists('sendMessage')) return;
+    $rf = op_tp_refund($d); $pay = ['text' => '💳 صفحه پرداخت', 'url' => op_tp_link($d) ?: $x['u']];
+    $k = function (...$b) { return $b ? json_encode(['inline_keyboard' => array_map(function ($c) { return [$c]; }, $b)], JSON_UNESCAPED_UNICODE) : null; };
+    if ($s === 'less') sendMessage("⚠️ مبلغی که واریز کردید $sum تومان کمتر از فاکتور است.\nباقی‌مانده را به همان کارت واریز کنید و رسیدش را در صفحه پرداخت بفرستید تا سفارش شما انجام شود." . ($rf ? "\nاگر منصرف شده‌اید، پولتان را پس بگیرید." : ''), $rf ? $k($pay, ['text' => '↩️ انصراف و برگشت پول', 'url' => $rf]) : $k($pay), null, $uid);
+    elseif ($s === 'more') sendMessage("⚠️ $sum تومان بیشتر از فاکتور واریز کرده‌اید.\nشماره کارت خودتان را برای برگشت مبلغ اضافه ثبت کنید؛ بعد از آن سفارش شما انجام می‌شود.", $k($rf ? ['text' => '↩️ ثبت کارت و برگشت مبلغ اضافه', 'url' => $rf] : $pay), null, $uid);
+    elseif ($s === 'blocked') sendMessage("❌ احراز هویت این پرداخت انجام نشد و این فاکتور دیگر قابل پرداخت نیست.\nاز داخل ربات دوباره پرداخت را شروع کنید یا روش دیگری را انتخاب کنید.", null, null, $uid);
+    elseif ($st === 'rejected') sendMessage('❌ پرداخت شما تأیید نشد' . ($why !== '' ? ":\n" . $why : '.'), $rf ? $k(['text' => '↩️ برگشت پول', 'url' => $rf]) : null, null, $uid);
+}
+/** Customer back from the payment page, or the message TonPays sends by itself. */
+function op_tp_back($ipn, $hash)
+{
+    global $paymentKeys;
+    if ($ipn) {
+        $raw = (string)file_get_contents('php://input', false, null, 0, 65536); $sec = trim((string)($paymentKeys['tonpaysSign'] ?? '')); $b = json_decode($raw, true); $id = is_array($b) ? (string)($b['invoice_id'] ?? '') : '';
+        if ($sec !== '') {
+            $h = (string)($_SERVER['HTTP_X_TONPAYS_SIGNATURE'] ?? ''); $good = false;
+            if (preg_match('/(?:^|,)\s*t=(\d{1,12})/', $h, $m) && abs(time() - (int)$m[1]) <= 300 && preg_match_all('/v1=([0-9a-fA-F]{64})/', $h, $v)) foreach ($v[1] as $g) if (hash_equals(hash_hmac('sha256', $m[1] . '.' . $raw, $sec), strtolower($g))) $good = true;
+            if (!$good) { http_response_code(401); echo 'bad signature'; if (isset(op_tp_list(function (&$d) { return $d; })[$id])) op_pay_alert('tonpays', "امضای پیام تون‌پیز با «کلید امضای Callback» جور نیست؛ آن را دوباره از پنل تون‌پیز کپی کنید.\nپرداخت‌ها همچنان با استعلام تأیید می‌شوند."); return; }
+        }
+        $x = $id !== '' ? (op_tp_list(function (&$d) use ($id) { return $d[$id] ?? null; }) ?: null) : null;
+        echo $x ? 'ok' : 'unknown';
+        if (!$x || !empty($x['done'])) return;
+        if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();   // it wants its answer at once, the order can take a few seconds
+        ignore_user_abort(true); [$s, $why, $d] = op_tp_look($id, $x);
+        if ($s === 'ok') { if ($p = op_tp_ready($id, $x)) { op_tp_set($id, ['done' => 1]); doAction($p['id'], 'tonpays'); } }
+        elseif ($s === 'odd') op_tp_tell($id, $x, $why); elseif ($d) op_tp_news($id, $x, $s, $why, $d);
+        return;
+    }
+    $title = 'درگاه تون‌پیز'; $all = op_tp_list(function (&$d) use ($hash) { return array_filter($d, function ($x) use ($hash) { return ($x['h'] ?? '') === $hash; }); }) ?: [];
+    $p = $hash !== '' ? op_pay_row($hash) : null;
+    if ($p && in_array($p['state'], ['paid', 'approved', 'paid_with_wallet'], true)) { showForm('این پرداخت تأیید شده و سفارش شما در ربات فرستاده شده است.', $title, true); return; }
+    if (!$all) { showForm('کد پرداخت یافت نشد', 'خطا!'); return; }
+    $id = (string)array_key_last($all); $x = $all[$id]; [$s, $why, $d] = op_tp_look($id, $x); $to = htmlspecialchars(op_tp_link($d) ?: $x['u']); $link = '<br><br><a href="' . $to . '">بازگشت به صفحه پرداخت</a>'; $rf = op_tp_refund($d); $rfl = $rf ? '<br><br><a href="' . htmlspecialchars($rf) . '">' : ''; $toman = number_format(abs((int)($d['remaining_amount'] ?? 0)) / 10);
+    if ($s === 'ok') { if ($p = op_tp_ready($id, $x)) { op_tp_set($id, ['done' => 1]); doAction($p['id'], 'tonpays'); } else showForm('پرداخت شما ثبت شده است؛ اگر سفارش را نگرفتید به پشتیبانی پیام بدهید.', $title, true); return; }
+    if ($s === 'odd') { op_tp_tell($id, $x, $why); showForm('پرداخت شما نیاز به بررسی دارد؛ لطفاً به پشتیبانی پیام بدهید.', $title); return; }
+    if ($s === 'no') { showForm(($d['status'] ?? '') === 'rejected' ? 'پرداخت تأیید نشد' . ($why !== '' ? ': ' . htmlspecialchars($why) : '.') . ($rf ? $rfl . 'برگشت پول</a>' : '') : 'مهلت این فاکتور تمام شده یا لغو شده است. اگر واریز کرده‌اید، نتیجه خودکار بررسی می‌شود؛ وگرنه از داخل ربات دوباره پرداخت کنید.', $title); return; }
+    if ($s === 'blocked') { showForm('احراز هویت این پرداخت انجام نشد و این فاکتور دیگر قابل پرداخت نیست. از داخل ربات دوباره پرداخت کنید یا روش دیگری را انتخاب کنید.', $title); return; }
+    header('Refresh: 20');
+    if ($s === 'less') showForm('مبلغ واریزی ' . $toman . ' تومان کمتر از فاکتور است؛ باقی‌مانده را به همان کارت واریز کنید و رسیدش را در صفحه پرداخت بفرستید.' . $link . ($rf ? $rfl . 'انصراف و برگشت پول</a>' : ''), $title, true);
+    elseif ($s === 'more') showForm($toman . ' تومان بیشتر از فاکتور واریز شده است؛ شماره کارت خودتان را برای برگشت آن ثبت کنید تا سفارش انجام شود.' . ($rf ? $rfl . 'ثبت کارت</a>' : $link), $title, true);
+    elseif (($d['status'] ?? '') === 'processing') showForm('رسید شما رسید و در حال بررسی است. بعد از تأیید، سفارش در ربات فرستاده می‌شود؛ می‌توانید این صفحه را ببندید.', $title, true);
+    elseif ($s === 'unsure') showForm('تون‌پیز هنوز جواب نداده است. این صفحه خودش دوباره بررسی می‌کند؛ می‌توانید آن را ببندید.', $title, true);
+    else showForm('هنوز پرداختی برای این فاکتور ثبت نشده است. اگر واریز کرده‌اید چند دقیقه صبر کنید یا رسید را در صفحه پرداخت بفرستید.' . $link, $title, true);
+}
+/** Every minute: invoices whose turn has come. Often in the first minutes, rarely after a day, two weeks at most. */
+function op_tp_cron()
+{
+    if (op_tp_key() === '') return;
+    $due = op_tp_list(function (&$d) {
+        $o = []; $now = time();
+        foreach ($d as $i => $x) {
+            if (!empty($x['done']) || ($x['n'] ?? 0) > $now) continue;
+            $a = $now - $x['t']; if ($a > 1209600) { unset($d[$i]); continue; }
+            $d[$i]['n'] = $now + (!empty($x['ok']) ? 600 : ($a < 5400 ? 60 : ($a < 86400 ? 600 : ($a < 259200 ? 3600 : 21600)))) - 5; $o[(string)$i] = $x; if (count($o) >= 12) break;
+        }
+        return $o;
+    }) ?: [];
+    foreach ($due as $id => $x) {
+        $id = (string)$id; [$s, $why, $d] = !empty($x['ok']) ? ['ok', '', []] : op_tp_look($id, $x, 8);
+        if ($s === 'unsure' && !$d) break;   // not reachable now, the rest would only wait as well
+        if ($s === 'odd') { op_tp_tell($id, $x, $why); continue; }
+        if ($s !== 'ok') { op_tp_news($id, $x, $s, $why, $d); if ($s === 'no' && ($d['status'] ?? '') === 'rejected') op_tp_set($id, ['done' => 1]); continue; }
+        op_tp_finish($id, $x);
+    }
+}
+/** Delivers the order of a paid invoice from inside the bot or the every-minute job. */
+function op_tp_finish($id, array $x)
+{
+    if (!op_tp_ready($id, $x)) return;
+    ov_complete_pay($x['h'], 'tonpays'); $p = op_pay_row($x['h']);
+    if ($p && $p['state'] === 'paid') op_tp_set($id, ['done' => 1]); else error_log("payment {$x['h']}: confirmed by tonpays, but the bot could not open its own address to finish it; it tries again");
+}
+
+/* ------------------------------------------------------------------ TonPays in the chat of the bot */
+/*
+ * With «درگاه اختصاصی» the card, the exact amount and the receipt stay in the bot; without it the same message carries the link of the payment page.
+ * There is one message for each invoice. It always shows what is true now, so an old card number does not stay in the chat.
+ */
+
+/** Is this a customer writing to the bot? The mini app and the web pages need an address behind the button instead. */
+function op_tp_chat() { $u = $GLOBALS['update'] ?? null; return is_object($u) && (isset($u->callback_query) || isset($u->message)) && !(function_exists('ov_mini_mode') && ov_mini_mode() !== ''); }
+/** [text, rows of buttons] for the state op_tp_look found. */
+function op_tp_view($id, array $x, $s, $why, array $d)
+{
+    $e = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); };
+    $b = function ($t, $a) use ($id) { return ['text' => $t, 'callback_data' => 'ovTp' . $a . '_' . $id]; };
+    $url = function ($t, $u) { return $u !== '' ? [['text' => $t, 'url' => $u]] : []; };
+    $sum = function ($r) { $r = abs((int)$r); return $r % 10 ? '<b>' . number_format($r) . ' ریال</b>' : '<b>' . number_format($r / 10) . ' تومان</b>  (' . number_format($r) . ' ریال)'; };
+    $copy = function ($r) { $r = abs((int)$r); $o = []; if ($r % 10 === 0) $o[] = ['text' => '📋 کپی مبلغ به تومان', 'copy_text' => ['text' => (string)intdiv($r, 10)]]; $o[] = ['text' => '📋 کپی مبلغ به ریال', 'copy_text' => ['text' => (string)$r]]; return $o; };
+    $st = (string)($d['status'] ?? ''); $rf = op_tp_refund($d); $own = !empty($x['c']); $again = [['text' => '🔁 شروع دوباره', 'callback_data' => 'ovTpPay' . $x['h']]];
+    $check = $b('🔄 بررسی پرداخت', 'S'); $photo = $b('📸 ارسال رسید', 'R'); $page = $url('💳 صفحه پرداخت', op_tp_link($d) ?: (string)($x['u'] ?? ''));
+    $c = is_array($d['card'] ?? null) ? $d['card'] : (is_array($x['card'] ?? null) ? $x['card'] : []); $num = preg_replace('/\D/', '', (string)($c['card_number'] ?? ''));
+    $box = strlen($num) === 16 ? '<blockquote>🔰 <code>' . implode('-', str_split($num, 4)) . "</code>\n👤 " . $e($c['card_name'] ?? '') . (($c['bank_name'] ?? '') !== '' ? ' - بانک ' . $e(preg_replace('/^بانک\s+/u', '', (string)$c['bank_name'])) : '') . '</blockquote>' : '';
+    $cc = [['text' => '💳 کپی شماره کارت', 'copy_text' => ['text' => $num]]];
+    if ($s === 'ok') return ['✅ پرداخت شما تأیید شد.', []];
+    if ($s === 'blocked') return ["❌ احراز هویت این پرداخت انجام نشد و این فاکتور دیگر قابل پرداخت نیست.\nدوباره شروع کنید یا روش دیگری را انتخاب کنید.", [$again]];
+    if ($st === 'rejected') return ['❌ پرداخت شما تأیید نشد' . ($why !== '' ? ":\n" . $e($why) : '.'), [$url('↩️ برگشت پول', $rf), $again]];
+    if ($st === 'cancelled') return ["✖️ این پرداخت لغو شد. به کارتی که گرفته بودید واریز نکنید.\n\nاگر قبل از لغو واریز کرده‌اید، رسید را در صفحه پرداخت بفرستید.", [$page]];
+    if ($st === 'expired') return ["⌛️ مهلت این پرداخت تمام شد. دیگر به آن کارت واریز نکنید.\n\nاگر قبلاً واریز کرده‌اید، عکس رسید را بفرستید؛ وگرنه دوباره شروع کنید.", [$own ? [$photo] : $page, $again]];
+    if ($st === 'processing') return ["🕓 رسید شما رسید و در حال بررسی است.\nنتیجه همین‌جا فرستاده می‌شود؛ لازم نیست کاری بکنید.", [[$check]]];
+    if ($s === 'more') return ['⚠️ ' . $sum($d['remaining_amount'] ?? 0) . " بیشتر از فاکتور واریز کرده‌اید.\n\nشماره کارت خودتان را برای برگشت مبلغ اضافه ثبت کنید؛ بعد از آن سفارش شما انجام می‌شود.", [$rf !== '' ? $url('↩️ ثبت کارت و برگشت مبلغ اضافه', $rf) : $page, [$check]]];
+    if ($s === 'less') {
+        $r = $d['remaining_amount'] ?? 0; $here = $own && $box !== '';
+        return ["⚠️ مبلغی که واریز کردید کمتر از فاکتور است.\n\n" . ($here ? $box . "\n\n" : '') . '💰 باقی‌مانده: ' . $sum($r) . "\nهمین باقی‌مانده را به همان کارت واریز کنید و " . ($here ? 'عکس رسیدش را همین‌جا بفرستید.' : 'رسیدش را در صفحه پرداخت بفرستید.') . ($rf !== '' ? "\n\nاگر منصرف شده‌اید، پولتان را پس بگیرید." : ''),
+            array_merge($here ? [$cc, $copy($r), [$check, $photo]] : [$page, [$check]], [$url('↩️ انصراف و برگشت پول', $rf)])];
+    }
+    $v = op_tp_url($d['verification']['url'] ?? ''); $end = '';
+    if (!empty($d['expires_at'])) try { $end = (new DateTime((string)$d['expires_at']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('H:i'); } catch (Throwable $t) {}
+    $fee = (int)($d['payer_fee_amount'] ?? 0); $f = (int)($d['final_amount'] ?? 0); $stop = [$b('✖️ انصراف', 'X')];
+    $money = ($fee > 0 ? '💰 مبلغ با کارمزد درگاه: ' : '💰 مبلغ: ') . $sum($f); $till = $end !== '' ? "\n⏳ مهلت پرداخت: تا ساعت $end" : '';
+    if ($own && $v !== '' && ($d['verification']['status'] ?? '') === 'pending') return ["🪪 <b>احراز هویت پرداخت</b>\n\n$money$till\n\nبرای این مبلغ، درگاه تون‌پیز یک بار مشخصات صاحب کارت را می‌پرسد. در صفحه‌ی زیر انجامش بدهید؛ بعد شماره کارت مقصد همین‌جا نشان داده می‌شود.", [$url('🪪 صفحه احراز هویت', $v), [$b('✅ انجام دادم', 'S')], $stop]];
+    if ($own && $box !== '') return ["💳 <b>پرداخت کارت به کارت</b>\n\n$box\n\n$money\n⚠️ <b>دقیقاً همین مبلغ</b> را واریز کنید تا خودکار تأیید شود.$till\n\n✅ <i>بعد از واریز، سفارش خودکار انجام می‌شود. اگر چند دقیقه خبری نشد، عکس رسید را همین‌جا بفرستید.</i>",
+        [$cc, $copy($f), [$check, $photo], array_merge(!empty($d['can_change_card']) ? [$b('🔁 کارت دیگر', 'C')] : [], $stop)]];
+    return ["💳 <b>پرداخت کارت به کارت</b>\n\n$money$till\n\nشماره کارت در صفحه‌ی پرداخت تون‌پیز نشان داده می‌شود. بعد از واریز، سفارش شما خودکار همین‌جا انجام می‌شود.",
+        [$url('💳 پرداخت در تلگرام', op_tp_link($d, 'bot_invoice_url')), $url('🌐 پرداخت در مرورگر', op_tp_link($d, 'web_invoice_url')), [$check], $stop]];
+}
+/** Puts it into the message of this invoice, or into a new one at the bottom when the customer has to notice it. */
+function op_tp_show($id, array $x, array $v, $new = false)
+{
+    $x = op_tp_list(function (&$d) use ($id) { return $d[$id] ?? null; }) ?: $x; $uid = $x['row']['user_id'] ?? ''; $m = (int)($x['m'] ?? 0); if (!$uid || !function_exists('bot')) return;
+    $kb = json_encode(['inline_keyboard' => array_values(array_filter($v[1]))], JSON_UNESCAPED_UNICODE);
+    if ($m && !$new) { $r = editText($m, $v[0], $kb, 'HTML', $uid); if (!empty($r->ok) || strpos((string)($r->description ?? ''), 'not modified') !== false) return; }
+    $r = sendMessage($v[0], $kb, 'HTML', $uid); $n = (int)($r->result->message_id ?? 0);
+    if ($n) { op_tp_set($id, ['m' => $n]); if ($m) delMessage($m, $uid); }
+}
+/** Asks TonPays, finishes a paid order, shows the rest. Returns the short answer for the button. */
+function op_tp_turn($id, array $x, $d = null, $new = false)
+{
+    if ($d && !in_array($d['status'] ?? '', ['pending', 'processing', 'cancelled', 'expired'], true)) $d = null;
+    if ($d) { $s = op_tp_blocked($d) ? 'blocked' : 'wait'; $why = ''; } else [$s, $why, $d] = op_tp_look($id, $x, 10);
+    if ($s === 'unsure') return 'تون‌پیز الان جواب نمی‌دهد. پرداخت شما باز است و خودکار دوباره بررسی می‌شود.';
+    if ($s === 'odd') { op_tp_tell($id, $x, $why); return 'این پرداخت نیاز به بررسی دارد؛ لطفاً به پشتیبانی پیام بدهید.'; }
+    if ($s === 'ok') return 'ok';
+    if (is_array($d['card'] ?? null)) op_tp_set($id, ['card' => array_intersect_key($d['card'], ['card_number' => 1, 'card_name' => 1, 'bank_name' => 1])]);
+    op_tp_mark($id, $s, $d); op_tp_show($id, $x, op_tp_view($id, $x, $s, $why, $d), $new);
+    if ($s === 'wait' && $d['status'] === 'pending') return !empty($x['c']) && ($d['verification']['status'] ?? '') === 'pending' ? 'احراز هویت هنوز انجام نشده است.' : 'هنوز واریزی ثبت نشده است. اگر واریز کرده‌اید چند دقیقه صبر کنید' . (!empty($x['c']) ? ' یا عکس رسید را همین‌جا بفرستید.' : ' یا رسید را در صفحه پرداخت بفرستید.');
+    return $d['status'] === 'processing' ? 'رسید شما در حال بررسی است.' : '';
+}
+/** A photo of the customer as jpg, png or webp; '' when it could not be read. */
+function op_tp_photo($file)
+{
+    global $botToken;
+    $f = bot('getFile', ['file_id' => $file]); $path = !empty($f->ok) ? (string)($f->result->file_path ?? '') : ''; if ($path === '') return '';
+    $ch = curl_init((defined('OVERAL_TG') ? OVERAL_TG : 'https://api.telegram.org') . '/file/bot' . $botToken . '/' . $path);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 40, CURLOPT_CONNECTTIMEOUT => 10]);
+    if (function_exists('ov_tg_proxy') && ($px = ov_tg_proxy())) curl_setopt($ch, CURLOPT_PROXY, $px);
+    $img = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return is_string($img) && $code === 200 ? $img : '';
+}
+/** Buttons and receipts of TonPays in the chat. True when this update was for it. */
+function op_tp_bot($data, $step)
+{
+    global $update, $from_id, $message_id, $botUrl, $mainValues;
+    $uid = (string)$from_id; $head = ['X-API-Key: ' . op_tp_key()];
+    $mine = function ($id) use ($uid) { $x = op_tp_list(function (&$d) use ($id) { return $d[$id] ?? null; }); return is_array($x) && (string)($x['row']['user_id'] ?? '') === $uid ? $x : null; };
+    $paid = function ($id, $x) { if (function_exists('fastcgi_finish_request')) fastcgi_finish_request(); ignore_user_abort(true); op_tp_finish($id, $x); };   // Telegram gets its answer first, making the service can take a while
+
+    if (preg_match('/^ovTpPay([A-Za-z0-9]+)$/', $data, $m)) {
+        $p = op_pay_row($m[1]);
+        if (!$p || (string)$p['user_id'] !== $uid || $p['state'] !== 'pending') { alert($mainValues['link_has_expired'] ?? 'این لینک پرداخت منقضی شده است', true); return true; }
+        if (!ov_gw_on('tonpays')) { alert('این درگاه فعلاً در دسترس نیست', true); return true; }
+        alert('⏳ چند لحظه…');
+        [$to, $why, $busy, $id, $d] = op_tp_open($p, $botUrl . 'pay/back.php?tonpays&hash_id=' . $m[1], $botUrl . 'pay/back.php?tonpays&ipn=1', true) + [2 => false, 3 => '', 4 => null];
+        if ($to === '' || $id === '' || !($x = $mine($id))) {
+            op_pay_alert('tonpays', $why); $n = (int)$p['price'];
+            sendMessage($n < OP_TP_MIN || $n > OP_TP_MAX ? 'این درگاه برای مبلغ ' . number_format(OP_TP_MIN) . ' تا ' . number_format(OP_TP_MAX) . ' تومان است؛ روش دیگری را انتخاب کنید.' : ($busy ? 'ظرفیت این درگاه همین حالا پر است. یک دقیقه بعد دوباره بزنید یا روش دیگری را انتخاب کنید.' : 'این درگاه الان جواب نمی‌دهد. چند دقیقه بعد دوباره بزنید یا روش دیگری را انتخاب کنید.'), null, null);
+            return true;
+        }
+        op_tp_set($id, ['b' => 1]); $x['b'] = 1; $r = op_tp_turn($id, $x, $d, true);
+        if ($r === 'ok') { $paid($id, $x); return true; }
+        if (!($mine($id)['m'] ?? 0)) { sendMessage($r !== '' ? $r : 'این درگاه الان جواب نمی‌دهد. چند دقیقه بعد دوباره بزنید.', null, null); return true; }
+        if (!empty($x['c'])) setUser('ovTpR_' . $id);   // from now on a photo is the receipt
+        // the list of payment ways goes away, but not the message of an earlier invoice: its receipt can still be sent
+        if (!op_tp_list(function (&$d) use ($message_id) { foreach ($d as $o) if ((int)($o['m'] ?? 0) === (int)$message_id) return true; return false; })) delMessage();
+        return true;
+    }
+    if (preg_match('/^ovTp([SBRCYX])_([A-Za-z0-9_-]+)$/', $data, $m)) {
+        $id = $m[2]; $x = $mine($id);
+        if (!$x) { alert($mainValues['link_has_expired'] ?? 'این لینک پرداخت منقضی شده است', true); return true; }
+        if (!empty($x['done'])) { alert('این پرداخت بسته شده است.', true); return true; }
+        $now = function () use ($id, $x, $paid) { $r = op_tp_turn($id, $x); if ($r === 'ok') { alert('✅ پرداخت تأیید شد'); $paid($id, $x); } else alert($r, $r !== ''); };
+        if ($m[1] === 'S') {
+            if (!op_tp_list(function (&$d) use ($id) { if (($d[$id]['q'] ?? 0) > time() - 4) return false; $d[$id]['q'] = time(); return true; })) { alert('چند ثانیه صبر کنید…'); return true; }
+            $now();
+        } elseif ($m[1] === 'B') { $r = op_tp_turn($id, $x); alert($r === 'ok' ? '✅ پرداخت تأیید شد' : ''); if ($r === 'ok') $paid($id, $x); }
+        elseif ($m[1] === 'R') { setUser('ovTpR_' . $id); alert(''); sendMessage('📸 عکس رسید واریز را همین‌جا بفرستید.', null, null); }
+        elseif ($m[1] === 'C') {
+            alert('اگر به این کارت واریز کرده‌اید، کارت را عوض نکنید و عکس رسید را بفرستید.', true);
+            editKeys(json_encode(['inline_keyboard' => [[['text' => '✅ واریز نکرده‌ام، کارت دیگر بده', 'callback_data' => 'ovTpY_' . $id]], [['text' => '🔙 برگشت', 'callback_data' => 'ovTpB_' . $id]]]], JSON_UNESCAPED_UNICODE));
+        } elseif ($m[1] === 'Y') {
+            [$code, $r] = op_pay_http(OP_TP . rawurlencode($id) . '/change-card/', ['reason' => 'transfer_failed'], $head, 15); $d = op_tp_inv($r); $e = (string)($r['code'] ?? '');
+            if ($d) { op_tp_turn($id, $x, $d); alert('✅ کارت تازه آماده است'); return true; }
+            [, , $n] = op_tp_look($id, $x, 10);   // the answer can get lost on the way although the card was changed
+            if ($n && ($n['status'] ?? '') === 'pending' && ($n['card']['card_number'] ?? '') !== '' && $n['card']['card_number'] !== ($x['card']['card_number'] ?? '')) { op_tp_turn($id, $x, $n); alert('✅ کارت تازه آماده است'); return true; }
+            if ($n && ($n['status'] ?? '') === 'pending') op_tp_turn($id, $x, $n);
+            if ($n && ($n['status'] ?? '') !== 'pending') $now();
+            else alert($e === 'card_change_too_soon' ? 'کارت تازه عوض شده است؛ ' . max(1, min(3600, (int)($r['data']['retry_after'] ?? 60))) . ' ثانیه دیگر دوباره بزنید.' : ($e === 'no_other_card_available' ? 'الان کارت دیگری آزاد نیست؛ چند دقیقه بعد دوباره بزنید.' : 'الان نشد؛ یک دقیقه بعد دوباره بزنید.'), true);
+        } else {
+            [$code, $r] = op_pay_http(OP_TP . rawurlencode($id) . '/cancel/', '', $head, 15); $d = op_tp_inv($r);
+            if (!$d) { $now(); return true; }   // it was paid, reviewed or closed meanwhile: show what it is
+            op_tp_turn($id, $x, $d); setUser(); alert('لغو شد'); sendMessage($mainValues['reached_main_menu'] ?? 'منوی اصلی', getMainKeys());
+        }
+        return true;
+    }
+    if ($data !== '' || !preg_match('/^ovTpR_([A-Za-z0-9_-]+)$/', $step, $m) || !isset($update->message)) return false;
+    $msg = $update->message; $doc = $msg->document ?? null; $ph = (array)($msg->photo ?? []); $f = $ph ? end($ph) : ($doc && preg_match('~^image/(jpe?g|png|webp)$~i', (string)($doc->mime_type ?? '')) ? $doc : null);
+    if (!$f) { if (!$doc) return false; sendMessage('رسید را به شکل عکس (JPG یا PNG) بفرستید.', null, null); return true; }   // anything typed goes on to the rest of the bot
+    $id = $m[1]; $x = $mine($id);
+    if (!$x || !empty($x['done'])) { setUser(); if ($x) { sendMessage('این پرداخت قبلاً بسته شده است.', null, null); return true; } return false; }
+    if ((int)($f->file_size ?? 0) > 10485760) { sendMessage('حجم عکس بیشتر از ۱۰ مگابایت است؛ عکس کوچک‌تری بفرستید.', null, null); return true; }
+    $u = (string)($f->file_unique_id ?? $f->file_id); $same = !op_tp_list(function (&$d) use ($id, $u) { if (in_array($u, $d[$id]['ru'] ?? [], true)) return false; $d[$id]['ru'][] = $u; return true; });
+    if ($same) return true;   // Telegram delivers a message again when the first answer took long
+    $free = function () use ($id, $u) { op_tp_list(function (&$d) use ($id, $u) { if (isset($d[$id])) $d[$id]['ru'] = array_values(array_diff($d[$id]['ru'] ?? [], [$u])); }); };
+    if (function_exists('sendAction')) sendAction('typing');
+    $img = op_tp_photo($f->file_id); $t = strncmp($img, "\xFF\xD8\xFF", 3) === 0 ? 'jpeg' : (strncmp($img, "\x89PNG", 4) === 0 ? 'png' : (substr($img, 8, 4) === 'WEBP' ? 'webp' : ''));
+    if ($t === '') { $free(); sendMessage('عکس رسید دریافت نشد؛ لطفاً دوباره بفرستید.', null, null); return true; }
+    $cut = '----op' . bin2hex(random_bytes(12)); $body = "--$cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"receipt." . ($t === 'jpeg' ? 'jpg' : $t) . "\"\r\nContent-Type: image/$t\r\n\r\n" . $img . "\r\n--$cut--\r\n";
+    [$code, $r] = op_pay_http(OP_TP . rawurlencode($id) . '/receipt/', $body, array_merge($head, ['Accept: application/json', 'Content-Type: multipart/form-data; boundary=' . $cut]), 40); $d = op_tp_inv($r); $e = (string)($r['code'] ?? '');
+    if (!$d) {   // lost answer, or closed meanwhile: what TonPays has now decides
+        [$s, , $n] = op_tp_look($id, $x, 10);
+        if ($s === 'ok') { setUser(); $paid($id, $x); return true; }
+        if ($n && (in_array($e, ['receipt_not_allowed', 'verification_required'], true) || (in_array($e, ['receipt_already_used', 'receipt_limit_reached', ''], true) && $n['status'] === 'processing'))) { if ($e !== 'verification_required') setUser(); op_tp_turn($id, $x, null, true); return true; }
+        if ($e !== 'receipt_already_used') $free();
+        sendMessage(['receipt_already_used' => 'این رسید قبلاً برای پرداخت دیگری ثبت شده است؛ رسید همین واریز را بفرستید.', 'receipt_limit_reached' => 'برای این پرداخت سه رسید ثبت شده و رسید دیگری پذیرفته نمی‌شود؛ به پشتیبانی پیام بدهید.', 'validation_failed' => 'این عکس به‌عنوان رسید پذیرفته نشد؛ عکس واضح رسید را بفرستید.'][$e] ?? 'الان نشد رسید را ثبت کنیم؛ یک دقیقه بعد دوباره بفرستید.', null, null);
+        return true;
+    }
+    setUser(); op_tp_turn($id, $x, $d, true); return true;
 }
 
 /* ------------------------------------------------------------------ prices */
@@ -2168,6 +2548,10 @@ function op_gw_check($id, $k)
             if ($k('bitpay') === '') return null;
             [$code, , $raw, $err] = op_pay_http('https://bitpay.ir/payment/gateway-send', http_build_query(['api' => $k('bitpay'), 'amount' => 10000, 'redirect' => $base, 'factorId' => $order]), [], 10);
             $ok = ctype_digit($raw) && (int)$raw > 0; if (preg_match('/^-\d+$/', $raw)) $say = 'بیت‌پی کلید را قبول نکرد (' . $raw . ')'; break;
+        case 'tonpays':
+            if ($k('tonpays') === '') return null;
+            [$code, $r, , $err] = op_pay_http(OP_TP . 'OPcheck' . time() . '/', null, ['X-API-Key: ' . $k('tonpays'), 'Accept: application/json'], 10);   // reads an invoice that does not exist: nothing is made
+            $ok = $code === 404 && ($r['code'] ?? '') === 'not_found'; if (!$ok && !empty($r['code'])) $say = op_tp_why($code, $r, $err); break;
         case 'plisio':
             if ($k('plisio') === '') return null;
             [$code, $r, , $err] = op_pay_http('https://api.plisio.net/api/v1/operations?page_size=1&api_key=' . rawurlencode($k('plisio')), null, [], 10);
@@ -2229,6 +2613,28 @@ PAY_EDITS = [
     ('bot.php', '💰مبلغ : " . $priceInTrx . " ترون', '💰مبلغ : " . op_weswap_amount($pay, $priceInTrx, $payAddress) . "'),
     ('panel/gateways.php', '    /* «OverPay» */\n', "    /* price of USDT typed by hand; 0 = from the exchanges */\n    if ($a === 'rate_save') {\n        $u = (int)preg_replace('/\\D/', '', en_num_keep($_POST['usd'] ?? ''));\n        if ($u !== 0 && ($u < 10000 || $u > 100000000)) throw new RuntimeException('قیمت تتر را به تومان بنویسید.');\n        $cfgAll['_rate'] = ['usd' => $u]; setting_json_save('GW_CFG', $cfgAll); $drop();\n        flash('ok', $u ? 'قیمت دستی تتر ذخیره شد.' : 'قیمت تتر دوباره خودکار شد.');\n        back('');\n    }\n\n    /* «OverPay» */\n"),
     ('panel/gateways.php', '    <div><span class="muted small">قیمت ترون</span><b><?= $rates[\'trx\'] ? money($rates[\'trx\']) : \'—\' ?></b><small class="muted">تومان</small></div>\n  </div>\n', '    <div><span class="muted small">قیمت ترون</span><b><?= $rates[\'trx\'] ? money($rates[\'trx\']) : \'—\' ?></b><small class="muted">تومان</small></div>\n  </div>\n  <form method="post" class="op-rate" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0"><?= csrf_field() ?><input type="hidden" name="action" value="rate_save">\n    <span class="muted small"><?= !empty($rates[\'hand\']) ? \'قیمت دستی\' : (!empty($rates[\'src\']) ? \'از \' . h($rates[\'src\']) : \'قیمت دریافت نشد\') ?></span>\n    <input name="usd" inputmode="numeric" dir="ltr" style="width:130px" placeholder="قیمت دستی تتر" title="خالی = خودکار" value="<?= !empty($rates[\'hand\']) ? (int)$rates[\'usd\'] : \'\' ?>">\n    <button class="btn">ذخیره</button>\n  </form>\n'),
+    ('settings/ov_gateways.php', "    'zibal'    => ['زیبال', ['zibalState'], ['zibal' => '🔑 کد درگاه']],\n", "    'zibal'    => ['زیبال', ['zibalState'], ['zibal' => '🔑 کد درگاه']],\n    'tonpays'  => ['تون\u200cپیز (کارت به کارت)', ['tonpaysState'], ['tonpays' => '🔑 کلید API فروشگاه', 'tonpaysSign' => '🔏 کلید امضای Callback']],\n"),
+    ('settings/ov_gateways.php', "const OV_GW_NEW = ['overal' => ['url', '💳 OverPay'], ", "const OV_GW_NEW = ['overal' => ['url', '💳 OverPay'], 'tonpays' => ['url', '💳 کارت به کارت (تون\u200cپیز)'], "),
+    ('settings/ov_gateways.php', "            if (function_exists('op_gate_dead') && op_gate_dead($g)) continue;   // the service itself does not exist any more\n", "            if (function_exists('op_gate_dead') && op_gate_dead($g)) continue;   // the service itself does not exist any more\n            if ($g === 'tonpays' && !(function_exists('op_tp_fits') && op_tp_fits($hash))) continue;   // only for amounts it takes\n"),
+    ('settings/ov_gateways.php', "            if ($g === 'tonpays' && !(function_exists('op_tp_fits') && op_tp_fits($hash))) continue;   // only for amounts it takes\n", "            if ($g === 'tonpays' && !(function_exists('op_tp_fits') && op_tp_fits($hash))) continue;   // only for amounts it takes\n            if ($g === 'tonpays' && op_tp_chat()) { $add[] = [['text' => $label, 'callback_data' => 'ovTpPay' . $hash]]; continue; }   // the bot itself shows the card or the link\n"),
+    ('settings/ov_gateways.php', "    /* TON and Perfect Money (checked inside the bot) */\n", "    if (strpos($data, 'ovTp') === 0 || strpos($step, 'ovTpR_') === 0) { require_once __DIR__ . '/../core/gateways.php'; if (function_exists('op_tp_bot') && op_tp_bot($data, $step)) exit; }   // TonPays in the chat\n    /* TON and Perfect Money (checked inside the bot) */\n"),
+    # a keyboard without any of the old gateways carried no number of the order, so the added gateways were missing there: a row that is never sent brings it
+    ('settings/ov_gateways.php', "|payWith(?:TronWallet|WeSwap|Stars)([A-Za-z0-9]+)~', $markup, $hm)) {\n        $h = $hm[1] ?: $hm[2];", "|payWith(?:TronWallet|WeSwap|Stars)([A-Za-z0-9]+)|ovPayOrder([A-Za-z0-9]+)~', $markup, $hm)) {\n        $h = end($hm);"),
+    ('settings/ov_gateways.php', "    elseif (preg_match('~\"(?:increaseWalletWithCartToCart|payWithCartToCart|", "    elseif (preg_match('~\"ovPayOrder([A-Za-z0-9]{6,})\"~', $markup, $hm)) $hash = $hm[1];\n    elseif (preg_match('~\"(?:increaseWalletWithCartToCart|payWithCartToCart|"),
+    ('settings/ov_gateways.php', "            $g = is_array($b) ? ov_gw_of($b) : null;\n", "            if (is_array($b) && strpos((string)($b['callback_data'] ?? ''), 'ovPayOrder') === 0) continue;   // only told which order it is\n            $g = is_array($b) ? ov_gw_of($b) : null;\n"),
+    ('settings/ov_gateways.php', "        if ($add) array_splice($km['inline_keyboard'], max(0, count($km['inline_keyboard']) - 1), 0, $add);\n", "        $at = max(0, count($km['inline_keyboard']) - 1);   // next to the other ways of paying, not under the discount button\n        foreach (array_values($km['inline_keyboard']) as $n => $row) if (is_array($row[0] ?? null) && (ov_gw_of($row[0]) !== null || strpos((string)($row[0]['callback_data'] ?? ''), 'ovPayOrder') === 0)) $at = $n + 1;\n        if ($add) array_splice($km['inline_keyboard'], $at, 0, $add);\n"),
+    ('settings/ov_invoice.php', "    $k = [];\n    if (function_exists('ov_card_ok') && ov_card_ok())", "    $k = [[['text' => '-', 'callback_data' => 'ovPayOrder' . $hash]]];\n    if (function_exists('ov_card_ok') && ov_card_ok())"),
+    ('settings/ov_more.php', "    if (strpos($cb, 'ovPayPm') === 0) return 'pm';\n", "    if (strpos($cb, 'ovPayPm') === 0) return 'pm';\n    if (strpos($cb, 'ovTpPay') === 0) return 'tonpays';\n"),
+    ('settings/ov_more.php', "'zibal' => '🏦 زیبال',\n", "'zibal' => '🏦 زیبال', 'tonpays' => '💳 تون\u200cپیز',\n"),
+    ('settings/ov_more.php', '~pay/\\?(zarinpal|nextpay|zibal|', '~pay/\\?(zarinpal|nextpay|zibal|tonpays|'),
+    ('settings/ov_receipt.php', "const OV_GATE_TITLES = ['overal' => 'OverPay', ", "const OV_GATE_TITLES = ['overal' => 'OverPay', 'tonpays' => 'تون\u200cپیز', "),
+    ('core/gateways.php', "    'overal'  => ['title' => 'OverPay', 'states' => ['overalPayState'], 'keys' => []],\n", "    'overal'  => ['title' => 'OverPay', 'states' => ['overalPayState'], 'keys' => []],\n    'tonpays' => ['title' => 'تون\u200cپیز', 'states' => ['tonpaysState'], 'keys' => ['tonpays' => ['کلید API فروشگاه', 'tpk_…'], 'tonpaysSign' => ['کلید امضای Callback (اختیاری)', 'whsec_…']]],\n"),
+    ('core/gateways.php', "'aqaye', 'zibal', 'nowpay',", "'aqaye', 'zibal', 'tonpays', 'nowpay',"),
+    ('pay/index.php', " && !isset($_GET['plisio'])){\n", " && !isset($_GET['plisio']) && !isset($_GET['tonpays'])){\n"),
+    ('panel/gateways.php', "const GW_ORDER_NAMES = ['wallet' => 'کیف پول', 'card' => 'کارت به کارت', 'overal' => 'OverPay', ", "const GW_ORDER_NAMES = ['wallet' => 'کیف پول', 'card' => 'کارت به کارت', 'overal' => 'OverPay', 'tonpays' => 'تون\u200cپیز', "),
+    ('panel/gateways.php', "['plisioCur', 'paystarId', 'pmWallet', 'pmPass']", "['plisioCur', 'paystarId', 'pmWallet', 'pmPass', 'tonpaysSign']"),
+    ('panel/gateways.php', '  \'nowpay\' => [\'<circle cx="12" cy="12" r="9"/>', '  \'tonpays\' => [\'<rect x="2.5" y="5" width="14" height="10" rx="2"/><path d="M2.5 8.5h14M21.5 10v7a2 2 0 0 1-2 2H9M12 16.500 9 19l3 2.500"/>\', \'#3b82f6\', \'کارت به کارت با تأیید خودکار، از ۱۰ هزار تا ۱۰ میلیون تومان. پول به کارت\u200cهای تون\u200cپیز واریز می\u200cشود و بعد از تأیید، موجودی فروشگاه شما آن\u200cجا شارژ می\u200cشود. کارمزد فعلی ۱۵٪ است.\'],\n  \'nowpay\' => [\'<circle cx="12" cy="12" r="9"/>'),
+    ('panel/gateways.php', "    <?php elseif (isset(GW_MORE[$id])): foreach (GW_MORE[$id]['keys'] as $k => [$label, $ph]): ?>\n", '    <?php elseif (isset(GW_MORE[$id])): if ($id === \'tonpays\'): ?>\n      <p class="hint full">کلیدها در پنل تون\u200cپیز، بخش «تنظیمات» هستند: «کلید API» و «امضای Callback».<br>برای این\u200cکه شماره کارت داخل ربات خودتان نشان داده شود، همان\u200cجا از «درگاه اختصاصی» برای ربات تلگرامتان درخواست بدهید؛ بعد از تأیید، خودش فعال می\u200cشود.</p>\n      <details class="full" style="font-size:12.5px;line-height:2;opacity:.85"><summary style="cursor:pointer">قبل از روشن کردن بخوانید ▾</summary>پول مشتری به کارت\u200cهای تون\u200cپیز واریز می\u200cشود، نه کارت شما؛ بعد از تأیید، موجودی فروشگاهتان آن\u200cجا شارژ می\u200cشود.<br>برداشت ۱ تا ۲۴ ساعت طول می\u200cکشد؛ ریالی از ۲۰ هزار تومان و ترون از ۵۰۰ هزار تومان.<br>کارمزد فعلی ۱۵٪ است و سهم خودتان و مشتری را در پنل تون\u200cپیز تعیین می\u200cکنید.<br>برای مبلغ\u200cهای بالا، تون\u200cپیز از مشتری شماره کارت، کد ملی و تاریخ تولد می\u200cگیرد.<br>به گفته\u200cی تون\u200cپیز، کارت\u200cهایشان زیاد مسدود می\u200cشود و خودشان حلش می\u200cکنند؛ اگر فروش چیزی غیر از VPN باعثش باشد، هزینه\u200cاش با فروشنده است.</details>\n    <?php endif; foreach (GW_MORE[$id][\'keys\'] as $k => [$label, $ph]): ?>\n'),
 ]
 # payments end
 
@@ -3138,6 +3544,7 @@ BOT_EDITS = [
 ]
 # the same change in every place of a file: (file, old, new, how often it is there)
 BOT_ALL = [
+    ('bot.php', "if(ov_card_ok()) $keyboard[] = ", "$keyboard[] = [['text' => '-', 'callback_data' => 'ovPayOrder' . $hash_id]]; if(ov_card_ok()) $keyboard[] = ", 7),
     ('settings/gift2all.php', 'if($volume != 0) $gift = "$volume مگابایت حجم ";', '$gift = op_gift_text($opGB, $opDay);', 3),
     ('settings/gift2all.php', '$gift .= " و $day روز زمان";', '', 3),
     ('bot.php', "$lastmsg = $ticketInfo['text'];", "$lastmsg = op_ticket_text($ticketInfo['text']);", 3),

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/releases/v1.7.2.md"><img src="https://img.shields.io/badge/version-1.7.2-d6a63a?style=flat-square&labelColor=1b1d22" alt="Latest release"></a>
+  <a href="docs/releases/v1.7.4.md"><img src="https://img.shields.io/badge/version-1.7.4-d6a63a?style=flat-square&labelColor=1b1d22" alt="Latest release"></a>
   <a href="https://github.com/ibooplay/Over-Panel/releases"><img src="https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&label=downloads&labelColor=1b1d22&color=d6a63a" alt="Downloads"></a>
   <a href="https://github.com/ibooplay/Over-Panel/stargazers"><img src="https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&label=stars&labelColor=1b1d22&color=d6a63a" alt="Stars"></a>
   <a href="https://t.me/OveralTeam"><img src="https://img.shields.io/badge/telegram-OveralTeam-d6a63a?style=flat-square&labelColor=1b1d22&logo=telegram&logoColor=white" alt="Telegram channel"></a>
@@ -58,6 +58,12 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 </details>
 
 <details>
+<summary><b>Telegram proxy</b>: your own channel on top, and who is online</summary>
+<br>
+<img src="docs/images/telegram-en.webp" alt="Telegram proxy" width="100%">
+</details>
+
+<details>
 <summary><b>Resellers</b>: each one gets a quota, a deadline and a private portal</summary>
 <br>
 <img src="docs/images/resellers-en.webp" alt="Resellers" width="100%">
@@ -86,6 +92,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 | | |
 | :-- | :-- |
 | **Protocols** | VLESS (Reality, Vision, XHTTP, WebSocket, gRPC), VMess, Trojan, Shadowsocks 2022, Hysteria2, TUIC v5, WireGuard, AmneziaWG, MTProto |
+| **Telegram proxy** | Ready in seconds, with your own sponsored channel, a limit of people, traffic and days, all on one port, and live numbers of people and connections |
 | **Clients** | Volume, days and device limits, start on first use, groups, bulk actions, connection history with device and IP, a branded subscription page with QR codes |
 | **Resellers** | Own portal and address, quota and deadline, two-factor login, own look for the subscription page, API for their bot |
 | **Sales bot** | Sells and renews in Telegram by card, wallet or online gateway, with a mini app, agents, discounts, tickets and backups. Also works with 3x-ui, Marzban and PasarGuard servers |
@@ -95,6 +102,8 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 
 ## New in 1.7
 
+- **Telegram proxy (1.7.4):** made in seconds, with your own channel at the top of the users' chats, limits for each proxy, one port for all of them and a test from Iran. How it works is in the [guide](docs/guide.md#telegram-proxy).
+- **TonPays (1.7.4):** a new gateway of the sales bot, with the card number in the chat for approved shops.
 - **Clients in one list (1.7.2):** no inbound to open first, a small label shows which inbounds a client uses, and inbounds are ticked when a client is created.
 - **New edit window (1.7.2):** traffic, time and users at a glance, the rest in a drawer.
 - **Video lessons (1.7.2):** in the menu of the panel and on [YouTube](https://www.youtube.com/@OveralTeam).
@@ -105,7 +114,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 - **Sales bot:** WireGuard plans, dedicated plans and changing the protocol work again.
 - **No more old look** on weak connections, and no more doubled client numbers.
 
-The full list is in the release notes of [1.7.2](docs/releases/v1.7.2.md), [1.7.1](docs/releases/v1.7.1.md) and [1.7.0](docs/releases/v1.7.0.md).
+The full list is in the release notes of [1.7.4](docs/releases/v1.7.4.md), [1.7.2](docs/releases/v1.7.2.md), [1.7.1](docs/releases/v1.7.1.md) and [1.7.0](docs/releases/v1.7.0.md).
 
 ## Connect a reseller's bot
 

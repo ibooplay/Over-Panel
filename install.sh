@@ -183,12 +183,19 @@ for gf in geoip.dat geosite.dat; do
     cp -a "${INSTALL_DIR}.old/bin/${gf}" "${INSTALL_DIR}/bin/${gf}"
   fi
 done
+# the program of the Telegram proxies is fetched by the panel itself, so it is in no package: keep it, or they stop until it is here again
+for gf in "${INSTALL_DIR}.old/bin/"mtg-*; do
+  if [[ -f "$gf" && ! -f "${INSTALL_DIR}/bin/${gf##*/}" ]]; then
+    mkdir -p "${INSTALL_DIR}/bin"
+    cp -a "$gf" "${INSTALL_DIR}/bin/"
+  fi
+done
 rm -rf "${INSTALL_DIR}.old"
 rm -f "${INSTALL_DIR}/x-ui" /usr/bin/x-ui /etc/default/x-ui 2>/dev/null || true
 
 chmod +x "${INSTALL_DIR}/over-panel" 2>/dev/null || true
 chmod +x "${INSTALL_DIR}/bin/"xray-linux-* 2>/dev/null || true
-for f in over-panel.sh over-tun.sh overtun-orchestrator.py overpanel-reseller.py overpanel-salesbot.py overpanel-iplimit.py overpanel-sessions.py overpanel-domains.py overpanel-direct.py universal-db-migrator.py; do
+for f in over-panel.sh over-tun.sh overtun-orchestrator.py overpanel-reseller.py overpanel-salesbot.py overpanel-iplimit.py overpanel-sessions.py overpanel-tgproxy.py overpanel-domains.py overpanel-direct.py universal-db-migrator.py; do
   if [[ -f "${INSTALL_DIR}/${f}" ]]; then
     chmod +x "${INSTALL_DIR}/${f}"
   fi
@@ -527,7 +534,7 @@ _op_get(){
     [[ -f "$d" ]] && echo -e "${YELLOW}⚠ ${r} could not be downloaded, the earlier one stays${PLAIN}" || true
   fi
 }
-_op_get "panel/ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "__opExtOpen" 100000
+_op_get "panel/ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "op-tgp-page" 100000
 _op_get "panel/reseller_portal.html" "${OP_DIR}/reseller_portal.html" "opr_" 100000
 _op_get "panel/sub_page.html" "${OP_DIR}/sub_page.html" "op-devices" 100000
 _op_get "panel/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
@@ -537,10 +544,11 @@ _op_get "services/overpanel-domains.py" "${OP_DIR}/overpanel-domains.py" "ov_sub
 _op_get "services/overpanel-iplimit.py" "${OP_DIR}/overpanel-iplimit.py" "UNTIL_ADMIN" 10000
 _op_get "services/overpanel-sessions.py" "${OP_DIR}/overpanel-sessions.py" "def report" 10000
 _op_get "services/overtun-orchestrator.py" "${OP_DIR}/overtun-orchestrator.py" "own_ip" 30000
-_op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "BOT_ALL" 30000
-_op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "OV_SESSIONS_START" 20000
+_op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "op_tp_chat" 30000
+_op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "ensure_local_proxy" 20000
+_op_get "services/overpanel-tgproxy.py" "${OP_DIR}/overpanel-tgproxy.py" "def ports" 10000
 _op_get "services/overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" "overpanel-online-api.py" 50
-_op_get "services/overpanel-direct.py" "${OP_DIR}/overpanel-direct.py" "" 10000
+_op_get "services/overpanel-direct.py" "${OP_DIR}/overpanel-direct.py" "abroad" 10000
 _op_get "services/overpanel-smart-engine.py" "${OP_DIR}/overpanel-smart-engine.py" "" 5000
 _op_get "services/universal-db-migrator.py" "${OP_DIR}/universal-db-migrator.py" "" 5000
 _op_get "cli/over-panel.sh" "${OP_DIR}/over-panel.sh" "cli/over-panel.sh" 50000
@@ -578,13 +586,13 @@ systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync
 systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
 sleep 2
 if [[ -f /etc/nginx/conf.d/overpanel-online-badge.conf ]]; then
-  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.2}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.4}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
   nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
 fi
 python3 "${OP_DIR}/overpanel-domains.py" refresh </dev/null >/dev/null 2>&1 || true
 [[ -f /etc/overal/config.php ]] && python3 "${OP_DIR}/overpanel-salesbot.py" private-panel </dev/null >/dev/null 2>&1 || true
 systemctl restart over-panel >/dev/null 2>&1 || true
-echo "${LATEST_TAG:-v1.7.2}" > "${OP_DIR}/VERSION" 2>/dev/null || true
+echo "${LATEST_TAG:-v1.7.4}" > "${OP_DIR}/VERSION" 2>/dev/null || true
 # === OP_V140_FULL_SYNC_END ===
 CACHE_VER="${LATEST_TAG}-$(date +%s)"
 if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then
