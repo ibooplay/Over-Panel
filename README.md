@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/releases/v1.7.5.md"><img src="https://img.shields.io/badge/version-1.7.5-d6a63a?style=flat-square&labelColor=1b1d22" alt="Latest release"></a>
+  <a href="docs/releases/v1.7.6.md"><img src="https://img.shields.io/badge/version-1.7.6-d6a63a?style=flat-square&labelColor=1b1d22" alt="Latest release"></a>
   <a href="https://github.com/ibooplay/Over-Panel/releases"><img src="https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&label=downloads&labelColor=1b1d22&color=d6a63a" alt="Downloads"></a>
   <a href="https://github.com/ibooplay/Over-Panel/stargazers"><img src="https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&label=stars&labelColor=1b1d22&color=d6a63a" alt="Stars"></a>
   <a href="https://t.me/OveralTeam"><img src="https://img.shields.io/badge/telegram-OveralTeam-d6a63a?style=flat-square&labelColor=1b1d22&logo=telegram&logoColor=white" alt="Telegram channel"></a>
@@ -102,6 +102,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 
 ## New in 1.7
 
+- **Backup ways (1.7.6):** up to three more direct TCP configs for every user, tested with real TLS from servers in Iran. A way that is cut changes its port by itself. They can also go through the tunnel, and one more goes over Cloudflare.
 - **Tunnels that stay connected (1.7.5):** when the way to the server in Iran is cut, the tunnel moves to another one by itself in about a minute: TLS, TLS on a second port, WSS or QUIC.
 - **Telegram proxy (1.7.4):** made in seconds, with your own channel at the top of the users' chats, limits for each proxy, one port for all of them and a test from Iran. How it works is in the [guide](docs/guide.md#telegram-proxy).
 - **TonPays (1.7.4):** a new gateway of the sales bot, with the card number in the chat for approved shops.
@@ -115,7 +116,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 - **Sales bot:** WireGuard plans, dedicated plans and changing the protocol work again.
 - **No more old look** on weak connections, and no more doubled client numbers.
 
-The full list is in the release notes of [1.7.5](docs/releases/v1.7.5.md), [1.7.4](docs/releases/v1.7.4.md), [1.7.2](docs/releases/v1.7.2.md), [1.7.1](docs/releases/v1.7.1.md) and [1.7.0](docs/releases/v1.7.0.md).
+The full list is in the release notes of [1.7.6](docs/releases/v1.7.6.md), [1.7.5](docs/releases/v1.7.5.md), [1.7.4](docs/releases/v1.7.4.md), [1.7.2](docs/releases/v1.7.2.md), [1.7.1](docs/releases/v1.7.1.md) and [1.7.0](docs/releases/v1.7.0.md).
 
 ## Connect a reseller's bot
 

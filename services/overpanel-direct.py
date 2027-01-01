@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import threading
 import uuid
 
 DB_DIR = os.environ.get("OP_DB_FOLDER", "/etc/over-panel")
@@ -1012,10 +1013,19 @@ def perform_same_tier_failover(inbound_id, reason="Manual failover", force_next_
         new_stream, new_flow, smeta, err = make_stream_for_profile(next_prof, new_sni, existing_ext)
         if err:
             return {"ok": False, "error": err}
+        # the keys stay. Without another profile nothing else changes either, so the configs people already have go on working
+        was = cur_stream.get("realitySettings") if isinstance(cur_stream.get("realitySettings"), dict) else {}
+        if was.get("privateKey"):
+            names = [new_sni] + [n for n in was.get("serverNames") or [] if n != new_sni]
+            kept = dict(was, serverNames=names[:6], **{k: f"{new_sni}:443" for k in ("target", "dest") if k in was or k == "target"})
+            if force_next_profile:
+                new_stream["realitySettings"] = kept
+            else:
+                new_stream, new_flow = dict(cur_stream, realitySettings=kept), None
 
         clients = cur_settings.get("clients") if isinstance(cur_settings.get("clients"), list) else []
         for cl in clients:
-            if isinstance(cl, dict):
+            if isinstance(cl, dict) and new_flow is not None:
                 cl["flow"] = new_flow
         cur_settings["clients"] = clients
 
@@ -1097,7 +1107,7 @@ def cmd_check_all():
         sni = str(it.get("sni") or "www.microsoft.com").strip()
         pr = probe_sni((sni, ""))
         port_ok = (int(row["port"]) in tcp_listen) if panel_active else False
-        sni_ok = bool(pr.get("ok")) and (pr.get("rttMs") or 9999) < 1500
+        sni_ok = bool(pr.get("ok"))
 
         it["lastCheck"] = now_ts
         it["lastRttMs"] = pr.get("rttMs")
@@ -1108,16 +1118,16 @@ def cmd_check_all():
         else:
             it["failCount"] = int(it.get("failCount") or 0) + 1
             reason = "SNI degraded/unreachable" if not sni_ok else f"Port {row['port']} not listening"
-            if it["failCount"] >= 2:
+            if sni_ok or it["failCount"] < 4:      # a port that does not listen is not healed by another name, and one slow answer is no failure
+                it["status"] = "degraded"
+            else:
                 it["status"] = "healing"
                 w["items"] = kept + [x for x in w["items"] if x not in kept and int(x.get("inboundId") or 0) in db_map]
                 save_watch(w)
-                res = perform_same_tier_failover(iid, reason=f"Auto-Heal: {reason}", force_next_profile=True)
+                res = perform_same_tier_failover(iid, reason=f"Auto-Heal: {reason}", force_next_profile=False)
                 if res.get("ok"):
                     healed += 1
                     w = load_watch()
-            else:
-                it["status"] = "degraded"
 
     w["items"] = kept
     save_watch(w)
@@ -2214,6 +2224,59 @@ def reach_from_iran(host, port, wait=14, abroad=False):
     return dict({"ok": bool(res), "open": sorted(good), "closed": sorted(bad)}, **({"abroad": any(out) if out else None} if abroad else {}))
 
 
+TLS_ANSWERED = re.compile(r"certif|verify|alert|handshake fail|unrecognized|ssl3_get|wrong version|http request", re.I)
+TLS_CUT = re.compile(r"time|reset|broken pipe|closed|eof|refused|unreach|connect", re.I)
+
+
+def tls_from_iran(host, port, wait=25):
+    """A whole TLS greeting with host:port from the servers in Iran, and from three in Europe beside them (check-host.net, its HTTP test).
+    An open port says little: on many lines in Iran the connection opens and is cut with the first TLS packet.
+    → {"ok": True, "pass": [cities], "cut": [cities], "abroad": True | False | None}"""
+    nodes, far = dict(IRAN_NODES), []
+    try:
+        all_ = _web_json("https://check-host.net/nodes/hosts", 6)["nodes"]
+        nodes = {k: v["location"][2] for k, v in all_.items() if v["location"][0] == "ir"} or nodes
+        far = [k for k, v in all_.items() if v["location"][0] in ("de", "nl", "fr")][:3]
+    except Exception:
+        pass
+    h = f"[{host}]" if ":" in host else host
+    try:
+        for again in (6, 0):      # the service takes only so many questions in a short time
+            a = _web_json("https://check-host.net/check-http?" + urllib.parse.urlencode([("host", f"https://{h}:{int(port)}/")] + [("node", n) for n in list(nodes)[:8] + far]))
+            if a.get("nodes") or not again:
+                break
+            time.sleep(again)
+        if not a.get("nodes"):
+            return {"ok": False, "error": "limit"}
+        asked, end, res = list(a["nodes"]), time.time() + wait, {}
+        while time.time() < end:
+            time.sleep(1.5)
+            res = {k: v[0] for k, v in _web_json("https://check-host.net/check-result/" + a["request_id"]).items() if v and isinstance(v[0], list)}
+            if len(res) >= len(asked):
+                break
+    except Exception as e:
+        return {"ok": False, "error": type(e).__name__}
+
+    def through(v):      # [1 or 0, seconds, text, HTTP code, address]
+        if v and (v[0] == 1 or (len(v) > 3 and v[3])):
+            return True
+        said = str(v[2] if len(v) > 2 else "")
+        return True if TLS_ANSWERED.search(said) else False if TLS_CUT.search(said) else None
+    out = [through(res[n]) for n in far if n in res]
+    abroad = True if True in out else False if False in out else None
+    same = {str(res[n][2]) for n in far if n in res and len(res[n]) > 2 and through(res[n])}
+    good, cut = [], []
+    for n, v in res.items():
+        if n in far:
+            continue
+        t = through(v)
+        if t is None and len(v) > 2 and str(v[2]) in same:
+            t = True
+        if t is not None:
+            (good if t else cut).append(nodes.get(n) or a["nodes"][n][2])
+    return {"ok": bool(good or cut), "pass": sorted(good), "cut": sorted(cut), "abroad": abroad, "raw": {n: v[:4] for n, v in res.items()}}
+
+
 def _xray_api_port():
     try:
         with open(os.path.join(os.path.dirname(find_xray_bin()), "config.json"), encoding="utf-8") as f:
@@ -2404,6 +2467,525 @@ def concurrent_sni():
 def split_port(used=None):
     used = used if used is not None else get_used_ports()[0] | get_panel_used_ports()
     return next((p for p in TCP_PORT_CANDIDATES if p not in used and p != 443), None) or next(p for p in range(20443, 60000, 101) if p not in used)
+
+
+# ---- backup ways: the same users on several TCP ways at once, tested from inside Iran ----
+# When UDP or a single port is disturbed there, WireGuard and Hysteria2 fall silent and one TCP port may follow. With three ways that look
+# different in the subscription (own port, own site name, own browser look, own way of sending) a phone still finds one that answers.
+KIT_FILE = os.path.join(DB_DIR, "direct_kit.json")
+KIT_KINDS = {
+    "vision": {"prof": "vless-reality-vision-turbo", "ports": [443, 8443, 2053, 2083, 2087, 2096, 9443], "fp": "chrome", "name": "Backup-TCP"},
+    "xhttp": {"prof": "vless-reality-xhttp", "ports": [8443, 2053, 2083, 2087, 2096, 9443, 4433], "fp": "firefox", "name": "Backup-XHTTP"},
+    "packet": {"prof": "vless-reality-xhttp", "ports": [2053, 2083, 2087, 2096, 9443, 4433, 8880], "fp": "safari", "name": "Backup-XHTTP2", "mode": "packet-up"},
+}
+KIT_LOCK = threading.Lock()
+CDN_PORTS = [2053, 2083, 2087, 2096, 8443]      # Cloudflare takes TLS on these; on a port other than 443 it always speaks TLS with the server too
+CDN_DIR = os.path.join(DB_DIR, "cdn")
+
+
+def iran_tunnels():
+    """Over-Tun tunnels of this server that go to a server in Iran."""
+    import glob
+    out = []
+    for f in ["/etc/overtun/tunnel.env"] + sorted(glob.glob("/etc/overtun/tunnels/*/tunnel.env")):
+        try:
+            with open(f, encoding="utf-8") as h:
+                e = dict(l.strip().split("=", 1) for l in h if "=" in l)
+        except OSError:
+            continue
+        if e.get("ROLE") != "kharej" or not e.get("PEER"):
+            continue
+        up = False
+        try:
+            up = any(x.get("status") == "running" for v in _web_json(f"http://127.0.0.1:{int(e.get('API') or 7400)}/api/status", 3).values() for x in v or [])
+        except Exception:
+            pass
+        out.append({"name": e.get("NAME", "").strip("'"), "peer": e["PEER"], "up": up, "ports": [int(p) for p in e.get("PORTS", "").split(",") if p.strip().isdigit()]})
+    return out
+
+
+def kit_load():
+    try:
+        with open(KIT_FILE, encoding="utf-8") as f:
+            k = json.load(f)
+        k = k if isinstance(k, dict) else {}
+    except (OSError, ValueError):
+        k = {}
+    k.setdefault("items", [])
+    k.setdefault("auto", True)
+    k.setdefault("log", [])
+    return k
+
+
+def kit_save(k):
+    k["log"] = k["log"][:20]
+    tmp = KIT_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(k, f, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, KIT_FILE)
+
+
+def sni_from_iran(names, wait=12):
+    """Which of these sites open inside Iran (check-host.net, its servers there). None when it could not be asked."""
+    def one(n):
+        try:
+            a = _web_json("https://check-host.net/check-http?" + urllib.parse.urlencode([("host", f"https://{n}")] + [("node", x) for x in IRAN_NODES]))
+            end, res = time.time() + wait, {}
+            while time.time() < end:
+                time.sleep(1.5)
+                res = {k: v for k, v in _web_json("https://check-host.net/check-result/" + a["request_id"]).items() if v}
+                if len(res) >= len(a["nodes"]):
+                    break
+            ok = [1 for v in res.values() if isinstance(v[0], list) and v[0] and v[0][0] == 1]
+            return n, (len(ok) * 2 >= len(res)) if res else None
+        except Exception:
+            return n, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(ex.map(one, names))
+
+
+def _kit_people(conn):
+    """Enabled users who have a VLESS identity: id → email."""
+    return {int(r[0]): str(r[1]) for r in conn.execute("SELECT id, email FROM clients WHERE enable = 1 AND IFNULL(uuid, '') <> '' AND IFNULL(email, '') <> ''")}
+
+
+def kit_state():
+    with KIT_LOCK:
+        k = kit_load()
+    if not os.path.isfile(PANEL_DB):
+        return {"ok": False, "error": "Panel database not found"}
+    conn = _split_db()
+    try:
+        people, out, tunnels = _kit_people(conn), [], iran_tunnels()
+        for it in k["items"]:
+            r = conn.execute("SELECT id, port, remark, enable, stream_settings FROM inbounds WHERE id = ?", (int(it["id"]),)).fetchone()
+            if not r:
+                continue
+            have = {int(x[0]) for x in conn.execute("SELECT client_id FROM client_inbounds WHERE inbound_id = ?", (r["id"],))}
+            st = _obj(r["stream_settings"])
+            ext = next((p for p in st.get("externalProxy") or [] if isinstance(p, dict) and str(p.get("dest") or "").strip()), {})
+            out.append({"dest": str(ext.get("dest") or ""), "domain": it.get("domain") or "", "via": "cdn" if it.get("kind") == "cdn" else "tunnel" if ext.get("dest") in [t["peer"] for t in tunnels] else "other" if ext else "",
+                        "pass": it.get("pass") or [], "cut": it.get("cut") or [], "ms": it.get("ms"), "why": it.get("why") or "", "id": r["id"], "kind": it.get("kind"), "port": int(r["port"]), "remark": r["remark"], "enable": bool(r["enable"]), "users": len(have), "missing": len(set(people) - have),
+                        "sni": (_obj(st.get("realitySettings")).get("serverNames") or [_obj(st.get("tlsSettings")).get("serverName") or ""])[0], "open": it.get("open") or [], "closed": it.get("closed") or [], "abroad": it.get("abroad"), "at": it.get("at") or 0})
+    finally:
+        conn.close()
+    return {"ok": True, "items": out, "auto": bool(k["auto"]), "log": k["log"][:6], "people": len(people), "serverIp": get_public_ip(), "error": k.get("err") or "", "kinds": list(KIT_KINDS), "tunnels": tunnels}
+
+
+def _kit_attach(call, ids):
+    """Every enabled user on these inbounds; who is there already stays as he is. → number of users, or None when the panel refused."""
+    conn = _split_db()
+    try:
+        mails = list(_kit_people(conn).values())
+    finally:
+        conn.close()
+    for i in range(0, len(mails), 200):
+        b = call("clients/bulkAttach", {"emails": mails[i:i + 200], "inboundIds": ids})
+        if not b or not b.get("success"):
+            return None
+    _kit_flow(call, ids)
+    return len(mails)
+
+
+def _kit_body(row, **new):
+    return dict({"up": row["up"], "down": row["down"], "total": row["total"], "remark": row["remark"], "enable": bool(row["enable"]), "expiryTime": row["expiry_time"], "listen": row["listen"] or "", "port": row["port"],
+                 "protocol": row["protocol"], "settings": row["settings"], "streamSettings": row["stream_settings"], "sniffing": row["sniffing"], "tag": row["tag"]}, **new)
+
+
+def _kit_flow(call, ids):
+    """Vision for everybody on the plain TCP way, and only there: without it the traffic looks like TLS inside TLS. The other inbounds
+    of these users keep what they have, or the configs in their phones would be refused."""
+    v = "xtls-rprx-vision"
+    conn = _split_db()
+    try:
+        rows = []
+        for i in ids:
+            row = conn.execute("SELECT * FROM inbounds WHERE id = ?", (i,)).fetchone()
+            st, so = (_obj(row["stream_settings"]), _obj(row["settings"])) if row else ({}, {})
+            if st.get("network") != "tcp" or all(c.get("flow") == v for c in so.get("clients") or [] if isinstance(c, dict)):
+                continue
+            for c in so["clients"]:
+                c["flow"] = v
+            conn.execute("UPDATE inbounds SET settings = ? WHERE id = ?", (json.dumps(so, ensure_ascii=False), i))
+            conn.execute("UPDATE client_inbounds SET flow_override = ? WHERE inbound_id = ?", (v, i))
+            rows.append(i)
+        conn.commit()
+    finally:
+        conn.close()
+    for i in rows:      # off and on: the running Xray takes this one inbound over again, the others are not touched
+        call(f"inbounds/setEnable/{i}", {"enable": False})
+        call(f"inbounds/setEnable/{i}", {"enable": True})
+
+
+def kit_make(payload, call):
+    with KIT_LOCK:
+        k = kit_load()
+        conn = _split_db()
+        try:
+            there = {int(r[0]): int(r[1]) for r in conn.execute("SELECT id, port FROM inbounds")}
+        finally:
+            conn.close()
+        k["items"] = [i for i in k["items"] if int(i["id"]) in there]
+        todo = [n for n in KIT_KINDS if n not in [i.get("kind") for i in k["items"]]]
+        used = get_used_ports()[0] | set(there.values())
+        good = [x["sni"] for x in concurrent_sni() if x["ok"]][:6] or ["www.microsoft.com"]
+        inside = sni_from_iran(good[:4]) if len(good) > 1 else {}
+        good = sorted([n for n in good if inside.get(n) is not False] or good, key=lambda n: inside.get(n) is not True)
+        made, failed = [], []
+        for n, kind in enumerate(todo):
+            c = KIT_KINDS[kind]
+            port = next((p for p in c["ports"] if p not in used), None) or next(p for p in range(20443 + n * 7, 60000, 101) if p not in used)
+            used.add(port)
+            sni = good[n % len(good)]
+            st, flow, _, err = make_stream_for_profile(c["prof"], sni, [])
+            if err:
+                return {"ok": False, "code": "xray", "error": err, "made": len(made)}
+            st["realitySettings"]["settings"]["fingerprint"] = c["fp"]
+            if st["network"] == "xhttp":
+                st["xhttpSettings"].update(mode=c.get("mode") or "auto", xPaddingBytes="100-1000", scMaxBufferedPosts=30, scStreamUpServerSecs="20-80")
+            body = {"up": 0, "down": 0, "total": 0, "remark": c["name"], "enable": True, "expiryTime": 0, "trafficReset": "never", "lastTrafficResetTime": 0, "listen": "", "port": port, "protocol": "vless",
+                    "settings": json.dumps({"clients": [], "decryption": "none", "encryption": "none", "fallbacks": []}), "streamSettings": json.dumps(st, ensure_ascii=False),
+                    "sniffing": json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic"], "metadataOnly": False, "routeOnly": False}), "tag": f"inbound-{port}"}
+            ok, err = validate_inbound_with_xray(body)
+            a = call("inbounds/add", body) if ok else None
+            if ok and (not a or not a.get("success")):      # most often a port that another program takes: once more on a free high one
+                port = next(p for p in range(20000 + secrets.randbelow(20000), 60000, 97) if p not in used)
+                used.add(port)
+                a = call("inbounds/add", dict(body, port=port, tag=f"inbound-{port}"))
+            if not a or not a.get("success"):
+                failed.append([kind, str(err if not ok else (a or {}).get("msg") or "The panel did not answer")[:200]])
+                continue
+            iid = int(_obj(a.get("obj")).get("id") or 0)
+            open_firewall_port(port, "tcp")
+            k["items"].append({"id": iid, "kind": kind, "tried": [port]})
+            made.append(iid)
+            kit_save(k)
+        if todo and not made:
+            return {"ok": False, "error": failed[0][1] if failed else "", "made": 0}
+        ids = [int(i["id"]) for i in k["items"]]
+        n = _kit_attach(call, ids) if ids else 0
+        new = ""
+        if n == 0:      # a new server without users: one to begin with
+            new, uid = "user_" + secrets.token_hex(3), str(uuid.uuid4())
+            b = call("clients/add", {"client": {"email": new, "id": uid, "subId": secrets.token_hex(8), "enable": True, "flow": "xtls-rprx-vision", "totalGB": 0, "expiryTime": 0, "limitIp": 0, "tgId": 0, "reset": 0, "comment": ""}, "inboundIds": ids})
+            n, new = (1, new) if b and b.get("success") else (None, "")
+        k.update(auto=True, err="")
+        kit_save(k)
+    if sh(["sysctl", "-n", "net.ipv4.tcp_congestion_control"], 2) != "bbr":
+        cmd_enable_bbr()
+    return dict(kit_state(), made=len(made), attached=n, newUser=new, attachFailed=n is None, failed=failed)
+
+
+def kit_attach(call):
+    with KIT_LOCK:
+        ids = [int(i["id"]) for i in kit_load()["items"]]
+    n = _kit_attach(call, ids) if ids else 0
+    return dict(kit_state(), attached=n) if n is not None else {"ok": False, "error": "The panel refused the change"}
+
+
+def kit_remove(call, kind=""):
+    with KIT_LOCK:
+        k = kit_load()
+        for it in [i for i in k["items"] if not kind or i.get("kind") == kind]:
+            a = call(f"inbounds/del/{int(it['id'])}", {})
+            conn = _split_db()
+            try:
+                left = conn.execute("SELECT 1 FROM inbounds WHERE id = ?", (int(it["id"]),)).fetchone()
+            finally:
+                conn.close()
+            if left:
+                return {"ok": False, "error": str((a or {}).get("msg") or "The panel refused the change")[:200]}
+            k["items"].remove(it)
+            kit_save(k)
+    return kit_state()
+
+
+def kit_tunnel(on, peer=""):
+    """The direct ways through a server in Iran: their configs show its address. Only ports that the tunnel carries can go this way."""
+    st = kit_state()
+    if not st.get("ok"):
+        return st
+    t = next((x for x in st["tunnels"] if x["peer"] == peer or (not peer and x["up"])), None) or (st["tunnels"] or [None])[0]
+    if on and not t:
+        return {"ok": False, "code": "no-tunnel", "error": "No tunnel to a server in Iran"}
+    direct = [i for i in st["items"] if i["kind"] in KIT_KINDS]
+    if on and not any(i["port"] in t["ports"] for i in direct):
+        return {"ok": False, "code": "ports", "error": "The tunnel does not carry these ports", "ports": [i["port"] for i in direct], "name": t["name"]}
+    for i in direct:
+        if on and i["port"] not in t["ports"]:
+            continue
+        a = cmd_save_extproxy({"inboundId": i["id"], "proxies": [{"dest": t["peer"], "port": i["port"], "forceTls": "same", "remark": "Iran"}] if on else []})
+        if not a.get("ok"):
+            return a
+    with KIT_LOCK:
+        k = kit_load()
+        for it in k["items"]:
+            if it.get("kind") in KIT_KINDS:
+                it.update(open=[], closed=[], at=0, bad=0, ms=None, why="", **{"pass": [], "cut": []})
+        kit_save(k)
+    return dict(kit_state(), missingPorts=[i["port"] for i in direct if i["port"] not in t["ports"]] if on else [])
+
+
+def cdn_look(domain, port, path):
+    """Why a way over Cloudflare does not work. → "" | name | grey | ssl | origin | ws | other:<code>"""
+    import urllib.error
+    import urllib.request
+    try:
+        ips = {x[4][0] for x in socket.getaddrinfo(domain, None)}
+    except OSError:
+        return "name"
+    if get_public_ip() in ips:
+        return "grey"
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(f"https://{domain}:{port}{path}", headers={"User-Agent": "Mozilla/5.0"}), timeout=12) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception as e:
+        return "ssl" if "certif" in str(e).lower() or "ssl" in str(e).lower() else "origin"
+    return "ssl" if code in (525, 526) else "origin" if code in (520, 521, 522, 523, 524, 530) else "" if code in (400, 404) else f"other:{code}"
+
+
+def kit_cdn(payload, call):
+    """One more way: over Cloudflare with a domain of the owner. The phone sees addresses of Cloudflare only, so a server address that is
+    blocked in Iran does not matter."""
+    domain = re.sub(r"^https?://", "", str(payload.get("domain") or "").strip().lower()).split("/")[0].strip(".")
+    clean = str(payload.get("address") or "").strip()
+    if not re.fullmatch(r"(?=.{4,120}$)([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]+", domain):
+        return {"ok": False, "code": "domain", "error": "Invalid domain"}
+    if clean and not HOST_RX.match(clean):
+        return {"ok": False, "code": "address", "error": "Invalid address"}
+    try:
+        ips = {x[4][0] for x in socket.getaddrinfo(domain, None)}
+    except OSError:
+        return {"ok": False, "code": "name", "error": "The domain has no address"}
+    if get_public_ip() in ips:
+        return {"ok": False, "code": "grey", "error": "The domain shows the address of this server"}
+    with KIT_LOCK:
+        k = kit_load()
+        old = next((i for i in k["items"] if i.get("kind") == "cdn"), None)
+    if old:
+        a = kit_remove(call, "cdn")
+        if not a.get("ok"):
+            return a
+    os.makedirs(CDN_DIR, mode=0o700, exist_ok=True)
+    crt, key = os.path.join(CDN_DIR, domain + ".crt"), os.path.join(CDN_DIR, domain + ".key")
+    if not (os.path.isfile(crt) and os.path.isfile(key)):      # only Cloudflare sees this certificate; the phone gets the real one of Cloudflare
+        r = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", crt, "-days", "3650", "-subj", f"/CN={domain}",
+                            "-addext", f"subjectAltName=DNS:{domain}"], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return {"ok": False, "error": r.stderr[-200:]}
+        os.chmod(key, 0o600)
+    used = get_used_ports()[0] | get_panel_used_ports()
+    port = next((p for p in CDN_PORTS if p not in used), None)
+    if not port:
+        return {"ok": False, "code": "ports", "error": "All ports that Cloudflare takes are in use: " + ", ".join(map(str, CDN_PORTS))}
+    path = "/" + secrets.token_hex(6)
+    st = {"network": "ws", "security": "tls", "externalProxy": [{"forceTls": "same", "dest": clean or domain, "port": port, "remark": "CDN"}],
+          "tlsSettings": {"serverName": domain, "minVersion": "1.2", "maxVersion": "1.3", "alpn": ["http/1.1"], "certificates": [{"certificateFile": crt, "keyFile": key}], "settings": {"allowInsecure": False, "fingerprint": "chrome"}},
+          "wsSettings": {"path": path, "host": domain, "headers": {}, "acceptProxyProtocol": False, "heartbeatPeriod": 25}}
+    body = {"up": 0, "down": 0, "total": 0, "remark": "Backup-CDN", "enable": True, "expiryTime": 0, "trafficReset": "never", "lastTrafficResetTime": 0, "listen": "", "port": port, "protocol": "vless",
+            "settings": json.dumps({"clients": [], "decryption": "none", "encryption": "none", "fallbacks": []}), "streamSettings": json.dumps(st, ensure_ascii=False),
+            "sniffing": json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic"], "metadataOnly": False, "routeOnly": False}), "tag": f"inbound-{port}"}
+    ok, err = validate_inbound_with_xray(body)
+    if not ok:
+        return {"ok": False, "code": "xray", "error": err}
+    a = call("inbounds/add", body)
+    if not a or not a.get("success"):
+        return {"ok": False, "error": str((a or {}).get("msg") or "The panel did not answer")[:200]}
+    iid = int(_obj(a.get("obj")).get("id") or 0)
+    open_firewall_port(port, "tcp")
+    cmd_save_extproxy({"inboundId": iid, "proxies": st["externalProxy"]})
+    with KIT_LOCK:
+        k = kit_load()
+        k["items"].append({"id": iid, "kind": "cdn", "domain": domain, "tried": [port]})
+        kit_save(k)
+    n = _kit_attach(call, [iid])
+    time.sleep(2)
+    got = kit_try([iid]).get(iid) or {}
+    with KIT_LOCK:
+        k = kit_load()
+        for it in k["items"]:
+            if int(it["id"]) == iid:
+                it.update(ms=got.get("ms"), why=got.get("why") or "")
+        kit_save(k)
+    return dict(kit_state(), attached=n, attachFailed=n is None)
+
+
+def kit_try(ids=None):
+    """Goes every way once, as a phone would, with a guest user that exists only in the running Xray for these seconds. Direct ways are tried
+    on this server itself (is the config sound?), the others through the server in Iran or Cloudflare. → {id: {"ms": n} | {"why": text}}"""
+    st = kit_state()
+    items = [i for i in st.get("items") or [] if i["enable"] and (ids is None or i["id"] in ids)]
+    xbin, api = find_xray_bin(), _xray_api_port()
+    if not items or not xbin or not api:
+        return {}
+    work, uid, mail, procs, out = tempfile.mkdtemp(prefix="op_kit_"), str(uuid.uuid4()), "op-test-" + secrets.token_hex(4), [], {}
+    conn = _split_db()
+    try:
+        rows = {i["id"]: conn.execute("SELECT * FROM inbounds WHERE id = ?", (i["id"],)).fetchone() for i in items}
+    finally:
+        conn.close()
+    try:
+        inb, outb, rules, ports, added = [], [], [], {}, []
+        for i in items:
+            row, flow = rows[i["id"]], "xtls-rprx-vision" if i["kind"] == "vision" else ""
+            f = os.path.join(work, f"add{i['id']}.json")
+            with open(f, "w", encoding="utf-8") as h:
+                json.dump({"inbounds": [{"tag": row["tag"], "port": int(row["port"]), "protocol": "vless", "settings": {"clients": [{"id": uid, "email": mail, "flow": flow}], "decryption": "none"}}]}, h)
+            r = subprocess.run([xbin, "api", "adu", f"--server=127.0.0.1:{api}", f], capture_output=True, text=True, timeout=10)
+            if r.returncode != 0 or "Added 1" not in r.stdout + r.stderr:
+                out[i["id"]] = {"why": "xray"}
+                continue
+            added.append(row["tag"])
+            ss = _obj(row["stream_settings"])
+            net = {k: ss[k] for k in ("network", "xhttpSettings", "wsSettings", "tcpSettings") if ss.get(k)}
+            if ss.get("security") == "reality":
+                rs = _obj(ss.get("realitySettings"))
+                net.update(security="reality", realitySettings={"serverName": (rs.get("serverNames") or [""])[0], "fingerprint": _obj(rs.get("settings")).get("fingerprint") or "chrome",
+                                                                "publicKey": _obj(rs.get("settings")).get("publicKey") or "", "shortId": (rs.get("shortIds") or [""])[0], "spiderX": "/"})
+            else:
+                net.update(security="tls", tlsSettings={"serverName": i["domain"], "fingerprint": "chrome", "alpn": ["http/1.1"]})
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                ports[i["id"]] = s.getsockname()[1]
+            inb.append({"tag": f"i{i['id']}", "listen": "127.0.0.1", "port": ports[i["id"]], "protocol": "http"})
+            outb.append({"tag": f"o{i['id']}", "protocol": "vless", "settings": {"vnext": [{"address": i["dest"] or "127.0.0.1", "port": i["port"], "users": [{"id": uid, "encryption": "none", "flow": flow}]}]}, "streamSettings": net})
+            rules.append({"type": "field", "inboundTag": [f"i{i['id']}"], "outboundTag": f"o{i['id']}"})
+        if not ports:
+            return out
+        cf = os.path.join(work, "c.json")
+        with open(cf, "w", encoding="utf-8") as f:
+            json.dump({"log": {"loglevel": "warning"}, "inbounds": inb, "outbounds": outb, "routing": {"rules": rules}}, f)
+        with open(os.path.join(work, "log"), "w") as lg:
+            procs.append(subprocess.Popen([xbin, "run", "-c", cf], stdout=lg, stderr=lg, cwd=os.path.dirname(xbin)))
+        for _ in range(40):
+            try:
+                socket.create_connection(("127.0.0.1", list(ports.values())[-1]), 0.3).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+
+        def one(i):
+            import urllib.request
+            op = urllib.request.build_opener(urllib.request.ProxyHandler({"http": f"http://127.0.0.1:{ports[i['id']]}"}))
+            for url in SPLIT_TEST_URLS:
+                t = time.time()
+                try:
+                    with op.open(url, timeout=9) as a:
+                        ms = int((time.time() - t) * 1000)
+                        if a.status in (200, 204) and ms > 1500:      # Xray has just started: the first connection is slow, the second tells how it is
+                            t = time.time()
+                            with op.open(url, timeout=9) as b:
+                                ms = int((time.time() - t) * 1000) if b.status in (200, 204) else ms
+                        if a.status in (200, 204):
+                            return i["id"], {"ms": ms}
+                except Exception:
+                    continue
+            if i["kind"] == "cdn":
+                return i["id"], {"why": cdn_look(i["domain"], i["port"], _obj(_obj(rows[i["id"]]["stream_settings"]).get("wsSettings")).get("path") or "/") or "ws"}
+            return i["id"], {"why": "tunnel" if i["via"] == "tunnel" else "path"}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+            out.update(dict(ex.map(one, [i for i in items if i["id"] in ports])))
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print("kit try:", type(e).__name__, e, file=sys.stderr, flush=True)
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+        for i in items:
+            subprocess.run([xbin, "api", "rmu", f"--server=127.0.0.1:{api}", f"-tag={rows[i['id']]['tag']}", mail], capture_output=True, timeout=10)
+        shutil.rmtree(work, ignore_errors=True)
+    return out
+
+
+def _kit_names(taken):
+    """Site names that open inside Iran and that no other way uses, the best first."""
+    good = [x["sni"] for x in concurrent_sni() if x["ok"]][:6]
+    inside = sni_from_iran(good[:4]) if good else {}
+    good = sorted([n for n in good if inside.get(n) is not False], key=lambda n: inside.get(n) is not True)
+    return [n for n in good if n not in taken] or good
+
+
+def kit_check(call=None):
+    """Every way from the servers in Iran: does the port open, and does TLS get through? A way that is closed or cut there twice, while it
+    answers abroad and while another direct way passes, gets another port and another site name. When TLS is cut on all of them the address
+    of the server is the reason, and nothing is moved."""
+    st = kit_state()
+    if not st.get("items"):
+        return st
+    ip = st["serverIp"]
+
+    def look(i):
+        h = i["dest"] or ip
+        r = reach_from_iran(h, i["port"], 14, abroad=True)
+        return r, (tls_from_iran(h, i["port"]) if r.get("open") else {})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        job = ex.submit(kit_try)
+        res = list(ex.map(look, st["items"]))
+        tried = job.result()
+    now, moved = int(time.time()), False
+    with KIT_LOCK:
+        k = kit_load()
+        by = {int(i["id"]): i for i in k["items"]}
+        for i in st["items"]:
+            if i["id"] in by and i["id"] in tried:
+                by[i["id"]].update(ms=tried[i["id"]].get("ms"), why=tried[i["id"]].get("why") or "")
+        asked = [(i, r, t) for i, (r, t) in zip(st["items"], res) if r.get("ok") and i["id"] in by]
+        k["err"] = "" if asked else "check-host"
+        dead = lambda r, t: bool(not r["open"] and len(r["closed"]) >= 2 and r.get("abroad")) or bool(t.get("ok") and not t["pass"] and len(t["cut"]) >= 2 and t.get("abroad"))
+        anyopen = any(not i["dest"] and r["open"] and (t.get("pass") or not t.get("ok")) for i, r, t in asked)
+        for i, r, t in asked:
+            it = by[i["id"]]
+            it.update(open=r["open"], closed=r["closed"], abroad=r.get("abroad"), at=now, **{"pass": t.get("pass") or [], "cut": t.get("cut") or []})
+            it["bad"] = int(it.get("bad") or 0) + 1 if dead(r, t) and not i["dest"] else 0      # a way with another address is not ours to move
+            if call and k["auto"] and it["bad"] >= 2 and anyopen and not moved and now - int(it.get("moved") or 0) > 21600:      # everybody has to fetch a moved way again: not more than every six hours
+                conn = _split_db()
+                try:
+                    row = conn.execute("SELECT * FROM inbounds WHERE id = ?", (i["id"],)).fetchone()
+                    used = {int(x[0]) for x in conn.execute("SELECT port FROM inbounds")} | get_used_ports()[0] | {int(p) for p in it.get("tried") or []}
+                finally:
+                    conn.close()
+                c = KIT_KINDS.get(it.get("kind")) or KIT_KINDS["xhttp"]
+                port = next((p for p in c["ports"] if p not in used), None) or next(p for p in range(20000 + secrets.randbelow(20000), 60000, 97) if p not in used)
+                new = {"port": port, "tag": f"inbound-{port}"}
+                if r["open"]:      # the port opens but TLS is cut: the site name may be the reason
+                    ss, names = _obj(row["stream_settings"]), _kit_names({x["sni"] for x in st["items"]})
+                    if names and ss.get("realitySettings"):
+                        ss["realitySettings"].update(target=names[0] + ":443", dest=names[0] + ":443", serverNames=[names[0]])
+                        new["streamSettings"] = json.dumps(ss, ensure_ascii=False)
+                a = call(f"inbounds/update/{i['id']}", _kit_body(row, **new))
+                if a and a.get("success"):
+                    open_firewall_port(port, "tcp")
+                    it.update(moved=now, tried=(it.get("tried") or [])[-8:] + [port], bad=0, open=[], closed=[], at=0, **{"pass": [], "cut": []})
+                    k["log"].insert(0, {"time": now, "kind": it.get("kind"), "from": i["port"], "to": port})
+                    moved = True      # one at a time: the others stay as they are for everybody who has them
+        kit_save(k)
+    return kit_state()
+
+
+KIT_NEXT = [0.0]
+
+
+def kit_tick(call):
+    """From the service, every few seconds: looks every ten minutes, and soon again after something was closed."""
+    if time.time() < KIT_NEXT[0]:
+        return
+    KIT_NEXT[0] = time.time() + 600
+    k = kit_load()
+    if k["items"] and k["auto"]:
+        st = kit_check(call)
+        if any(not i["open"] or (i["cut"] and not i["pass"]) for i in st.get("items") or [] if not i["dest"]) and any(i["pass"] for i in st.get("items") or []):
+            KIT_NEXT[0] = time.time() + 180
+
+
+def kit_auto(on):
+    with KIT_LOCK:
+        k = kit_load()
+        k["auto"] = bool(on)
+        kit_save(k)
+    return kit_state()
 
 
 def main():

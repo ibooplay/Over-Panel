@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/releases/v1.7.5.md"><img src="https://img.shields.io/badge/version-1.7.5-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
+  <a href="docs/releases/v1.7.6.md"><img src="https://img.shields.io/badge/version-1.7.6-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
   <a href="https://github.com/ibooplay/Over-Panel/releases"><img src="https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&label=downloads&labelColor=1b1d22&color=d6a63a" alt="دانلودها"></a>
   <a href="https://github.com/ibooplay/Over-Panel/stargazers"><img src="https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&label=stars&labelColor=1b1d22&color=d6a63a" alt="ستاره‌ها"></a>
   <a href="https://t.me/OveralTeam"><img src="https://img.shields.io/badge/telegram-OveralTeam-d6a63a?style=flat-square&labelColor=1b1d22&logo=telegram&logoColor=white" alt="کانال تلگرام"></a>
@@ -112,6 +112,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 
 ## تازه‌های ۱.۷
 
+- **مسیرهای پشتیبان (۱.۷.۶):** تا سه کانفیگ TCP مستقیم دیگر برای هر کاربر که با TLS واقعی از سرورهای ایران تست می‌شوند. مسیری که قطع شود خودش پورتش را عوض می‌کند. این کانفیگ‌ها از تانل هم رد می‌شوند و یک مسیر هم از کلودفلر ساخته می‌شود.
 - **تانل ضد قطعی (۱.۷.۵):** وقتی راه سرور ایران قطع شود، تانل در حدود یک دقیقه خودش به راه دیگری می‌رود: TLS، TLS روی پورت دوم، WSS یا QUIC.
 - **پروکسی تلگرام (۱.۷.۴):** ساخت در چند ثانیه، با کانال خودتان بالای گفتگوهای کاربران، محدودیت جدا برای هر پروکسی، همه روی یک پورت و با تست از ایران. روش کار در [راهنما](docs/guide.fa.md#پروکسی-تلگرام) آمده است.
 - **تون‌پیز (۱.۷.۴):** درگاه تازه‌ی ربات فروش که برای فروشگاه‌های تأییدشده شماره کارت را داخل خود ربات نشان می‌دهد.
@@ -125,7 +126,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 - **ربات فروش:** پلن وایرگارد، پلن اختصاصی و تغییر پروتکل دوباره کار می‌کنند.
 - **ظاهر قدیمی** روی اینترنت ضعیف برنمی‌گردد و تعداد کلاینت‌ها دو برابر نشان داده نمی‌شود.
 
-فهرست کامل در یادداشت نسخه‌های [۱.۷.۵](docs/releases/v1.7.5.md)، [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
+فهرست کامل در یادداشت نسخه‌های [۱.۷.۶](docs/releases/v1.7.6.md)، [۱.۷.۵](docs/releases/v1.7.5.md)، [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
 
 ## اتصال ربات نماینده
 

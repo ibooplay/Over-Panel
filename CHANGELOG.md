@@ -2,6 +2,14 @@
 
 All notable changes to **Over-Panel** are documented in this file.
 
+## [v1.7.6] - 2027-01-02
+- **Backup ways for the direct connection**, on the page Direct connection: one press gives every user up to three TCP configs beside the others, each with its own port, site name and look. When one is closed, the next connects.
+- **A real test from Iran:** servers in Iran open the port and then start TLS with it. An open port alone says little, because many lines cut the connection at the first TLS packet.
+- **Changes by itself:** a way that is closed or cut in two checks, while another one passes, gets a new port and site name, not more than once in six hours. The card says what was changed. Users refresh their subscription once.
+- **Through a tunnel:** one switch shows the address of the server in Iran in these configs, for ports that the tunnel carries.
+- **Over Cloudflare:** enter your domain, and the panel creates the way, tests it and says what is missing at Cloudflare. The phone sees only addresses of Cloudflare.
+- **Direct connection repairs itself with the same keys**, so configs that users already have go on working.
+
 ## [v1.7.5] - 2027-01-01
 - **Over-Tun 7.1, tunnels that stay connected:** when the way of a tunnel is cut or becomes very slow, the server abroad tests the other ways with real data and moves the tunnel to the fastest open one, in about a minute. It also notices a cut that nobody reports, when the connection still looks open but nothing passes.
 - **Four ways for a TLS or WSS tunnel, with the same connection code:** TLS, TLS on a second port with another site name, WSS and QUIC. Tunnels over QUIC, KCP and FakeTCP have TLS as a reserve. The address lock covers the second port as well.

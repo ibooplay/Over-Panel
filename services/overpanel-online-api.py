@@ -310,7 +310,7 @@ def badge_version():
         build = int(os.path.getmtime(JS_PATH))
     except OSError:
         build = 0
-    return f"v{ver or '1.7.5'}-{build}"
+    return f"v{ver or '1.7.6'}-{build}"
 
 
 # one line for every app that fetches its subscription: overpanel-sessions.py takes the name of the device from it
@@ -1207,6 +1207,22 @@ def split_request(h):
             a = {"ok": True, "port": d.split_port()}
         elif act == "make":
             a = d.split_make(q, panel_call)
+        elif act == "kit":
+            a = d.kit_state()
+        elif act == "kit-make":
+            a = d.kit_make(q, panel_call)
+        elif act == "kit-users":
+            a = d.kit_attach(panel_call)
+        elif act == "kit-check":
+            a = d.kit_check(panel_call)
+        elif act == "kit-auto":
+            a = d.kit_auto(q.get("on"))
+        elif act == "kit-remove":
+            a = d.kit_remove(panel_call, "cdn" if q.get("kind") == "cdn" else "")
+        elif act == "kit-tunnel":
+            a = d.kit_tunnel(bool(q.get("on")), str(q.get("peer") or ""))
+        elif act == "kit-cdn":
+            a = d.kit_cdn(q, panel_call)
         else:
             a = {"ok": False, "error": "Unknown request"}
         return _ov_tm_json_reply(h, 200, a)
@@ -2849,6 +2865,20 @@ def _ov_v65_start_ep_port_watcher():
     threading.Thread(target=run, name="ov-v65-ep-port-watcher", daemon=True).start()
 
 
+def _ov_kit_watcher():
+    """Backup ways of the direct connection: looked at from Iran every ten minutes."""
+    def run():
+        time.sleep(40)
+        while True:
+            try:
+                direct_module().kit_tick(panel_call)
+            except Exception as e:
+                print("kit:", type(e).__name__, e, flush=True)
+            time.sleep(20)
+
+    threading.Thread(target=run, name="ov-kit", daemon=True).start()
+
+
 def _ov_ep_follow(iid, was, port):
     con = sqlite3.connect(DB_PATH, timeout=8.0, isolation_level=None)
     try:
@@ -2889,4 +2919,5 @@ if __name__ == "__main__":
     threading.Thread(target=sessions_loop, daemon=True).start()
     threading.Thread(target=tgproxy_loop, daemon=True).start()
     _ov_v65_start_ep_port_watcher()
+    _ov_kit_watcher()
     ThreadingHTTPServer(("127.0.0.1", API_PORT), Handler).serve_forever()
