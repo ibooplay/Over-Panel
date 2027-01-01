@@ -2,6 +2,14 @@
 
 All notable changes to **Over-Panel** are documented in this file.
 
+## [v1.7.5] - 2027-01-01
+- **Over-Tun 7.1, tunnels that stay connected:** when the way of a tunnel is cut or becomes very slow, the server abroad tests the other ways with real data and moves the tunnel to the fastest open one, in about a minute. It also notices a cut that nobody reports, when the connection still looks open but nothing passes.
+- **Four ways for a TLS or WSS tunnel, with the same connection code:** TLS, TLS on a second port with another site name, WSS and QUIC. Tunnels over QUIC, KCP and FakeTCP have TLS as a reserve. The address lock covers the second port as well.
+- **Tunnel page:** "Ways and automatic switching" in the menu of a tunnel shows ping and speed of every way, takes one by hand and switches the automatic change on or off. The card of a tunnel shows the way in use.
+- **Setup of a tunnel over SSH** failed with "Wrong SSH username or password" although the password was right, on servers that let no program run from /run, as Ubuntu and Debian do. Fixed.
+- **TLS is the recommended method now.** The first line that WSS sends is readable on the way and easier to recognise.
+- **Updates of the panel** never put an older tunnel script over a newer one, and the tunnels of the server take over the new version at once. Their users are cut off for a few seconds.
+
 ## [v1.7.4] - 2026-12-31
 - **Telegram proxy:** a new page in the menu. A proxy needs a name and is ready in a few seconds, with a link, a QR code, a button that connects at once and one that shares it in Telegram. Like a client, every proxy has its own link, traffic, end date and number of people at the same time, and shows who is online: people and connections.
 - **One port for all proxies:** the port is asked for once and every further proxy goes to the same one, so a tunnel needs one port only. The address in the links is set in one place, "Port and tunnel", and changes for all of them together.

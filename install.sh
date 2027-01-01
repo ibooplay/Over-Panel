@@ -75,7 +75,7 @@ print_control_menu() {
   echo -e "${CYAN}│  over-panel update       - Update                     │${PLAIN}"
   echo -e "${CYAN}│  over-panel install      - Install                    │${PLAIN}"
   echo -e "${CYAN}│  over-panel uninstall    - Uninstall                  │${PLAIN}"
-  echo -e "${CYAN}│  over-tun                - Over-Tun v6.0 Gaming CLI   │${PLAIN}"
+  echo -e "${CYAN}│  over-tun                - Over-Tun tunnel menu       │${PLAIN}"
   echo -e "${CYAN}└───────────────────────────────────────────────────────┘${PLAIN}"
 }
 
@@ -271,9 +271,19 @@ if curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPO}/main/cli/over-pa
   ln -sf /usr/bin/over-panel /usr/bin/overpanel
 fi
 
+# the tunnel script updates itself as well, so the server may have a newer one than the package: never put an older one over it
+_otv() { { grep -m1 -oE 'Over-Tun v[0-9.]+' "$1" 2>/dev/null || echo 0; } | grep -oE '[0-9][0-9.]*$'; }
+_ot_was="$(_otv /usr/local/bin/over-tun)"
+put_overtun() {
+  [[ -s "$1" ]] && bash -n "$1" 2>/dev/null || return 0
+  if [[ "$(printf '%s\n' "$(_otv "$1")" "$(_otv /usr/local/bin/over-tun)" | sort -V | tail -n 1)" == "$(_otv "$1")" ]]; then
+    install -m 755 "$1" /usr/local/bin/over-tun
+  else
+    install -m 755 /usr/local/bin/over-tun "$1"
+  fi
+}
 if [[ -f "${INSTALL_DIR}/over-tun.sh" ]]; then
-  cp -f "${INSTALL_DIR}/over-tun.sh" /usr/local/bin/over-tun
-  chmod +x /usr/local/bin/over-tun
+  put_overtun "${INSTALL_DIR}/over-tun.sh"
   ln -sf /usr/local/bin/over-tun /usr/local/bin/overtun
   ln -sf /usr/local/bin/over-tun /usr/local/bin/Over-Tun
 fi
@@ -593,7 +603,7 @@ _op_get(){
     [[ -f "$d" ]] && echo -e "${YELLOW}⚠ ${r} could not be downloaded, the earlier one stays${PLAIN}" || true
   fi
 }
-_op_get "panel/ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "op-tgp-page" 100000
+_op_get "panel/ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "op-ot-wy" 100000
 _op_get "panel/reseller_portal.html" "${OP_DIR}/reseller_portal.html" "opr_" 100000
 _op_get "panel/sub_page.html" "${OP_DIR}/sub_page.html" "op-devices" 100000
 _op_get "panel/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
@@ -602,7 +612,7 @@ _op_get "services/overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "port
 _op_get "services/overpanel-domains.py" "${OP_DIR}/overpanel-domains.py" "def bot_site" 10000
 _op_get "services/overpanel-iplimit.py" "${OP_DIR}/overpanel-iplimit.py" "UNTIL_ADMIN" 10000
 _op_get "services/overpanel-sessions.py" "${OP_DIR}/overpanel-sessions.py" "def report" 10000
-_op_get "services/overtun-orchestrator.py" "${OP_DIR}/overtun-orchestrator.py" "own_ip" 30000
+_op_get "services/overtun-orchestrator.py" "${OP_DIR}/overtun-orchestrator.py" "def _askpass" 30000
 _op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "refresh </dev/null" 30000
 _op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "ensure_local_proxy" 20000
 _op_get "services/overpanel-tgproxy.py" "${OP_DIR}/overpanel-tgproxy.py" "def ports" 10000
@@ -611,12 +621,18 @@ _op_get "services/overpanel-direct.py" "${OP_DIR}/overpanel-direct.py" "abroad" 
 _op_get "services/overpanel-smart-engine.py" "${OP_DIR}/overpanel-smart-engine.py" "" 5000
 _op_get "services/universal-db-migrator.py" "${OP_DIR}/universal-db-migrator.py" "" 5000
 _op_get "cli/over-panel.sh" "${OP_DIR}/over-panel.sh" "cli/over-panel.sh" 50000
-_op_get "cli/over-tun.sh" "${OP_DIR}/over-tun.sh" "" 100000
+_op_get "cli/over-tun.sh" "${OP_DIR}/over-tun.sh" "overtun-guard" 100000
 _op_get "bot/overal-salesbot.zip" "${OP_DIR}/overal-salesbot.zip" "" 1000000
 [[ -s "${OP_DIR}/overpanel-online-api.py" ]] && install -m 755 "${OP_DIR}/overpanel-online-api.py" /usr/local/bin/overpanel-online-api.py
 [[ -s "${OP_DIR}/overpanel-online-api.service" ]] && cp -f "${OP_DIR}/overpanel-online-api.service" /etc/systemd/system/overpanel-online-api.service
 chmod 755 "${OP_DIR}"/*.py "${OP_DIR}"/*.sh 2>/dev/null || true
-[[ -s "${OP_DIR}/over-tun.sh" ]] && bash -n "${OP_DIR}/over-tun.sh" 2>/dev/null && install -m 755 "${OP_DIR}/over-tun.sh" /usr/local/bin/over-tun
+put_overtun "${OP_DIR}/over-tun.sh"
+# tunnels of this server take over what a newer tunnel script brings (their users are cut off for a few seconds)
+if [[ "$(_otv /usr/local/bin/over-tun)" != "$_ot_was" ]] && { [[ -f /etc/overtun/tunnel.env ]] || compgen -G '/etc/overtun/tunnels/*/tunnel.env' >/dev/null; }; then
+  echo -e "${CYAN}Updating the tunnels of this server to Over-Tun v$(_otv /usr/local/bin/over-tun)...${PLAIN}"
+  /usr/local/bin/over-tun migrate </dev/null 2>&1 | grep -E 'OK:|REMOVED|WARNING|ERROR' || true
+  [[ -f /etc/overtun/web.conf ]] && /usr/local/bin/over-tun panel-refresh </dev/null >/dev/null 2>&1 || true
+fi
 # the number `over-panel -v` prints follows the installed version (same length, one place, checked afterwards)
 if [[ "$PKG_TAG" != "$LATEST_TAG" ]] && command -v python3 >/dev/null 2>&1; then
   python3 - "${OP_DIR}/over-panel" "${LATEST_TAG#v}" <<'PY' || true
@@ -653,13 +669,13 @@ systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync
 systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
 sleep 2
 if [[ -f /etc/nginx/conf.d/overpanel-online-badge.conf ]]; then
-  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.4}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.5}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
   nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
 fi
 python3 "${OP_DIR}/overpanel-domains.py" refresh </dev/null >/dev/null 2>&1 || true
 [[ -f /etc/overal/config.php ]] && python3 "${OP_DIR}/overpanel-salesbot.py" private-panel </dev/null >/dev/null 2>&1 || true
 systemctl restart over-panel >/dev/null 2>&1 || true
-echo "${LATEST_TAG:-v1.7.4}" > "${OP_DIR}/VERSION" 2>/dev/null || true
+echo "${LATEST_TAG:-v1.7.5}" > "${OP_DIR}/VERSION" 2>/dev/null || true
 # === OP_V140_FULL_SYNC_END ===
 CACHE_VER="${LATEST_TAG}-$(date +%s)"
 if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then

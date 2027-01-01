@@ -215,6 +215,21 @@ def ssh_close(srv):
     subprocess.run(["ssh"] + opts + ["-O", "exit", target], capture_output=True)
 
 
+def _askpass():
+    """The little program that hands the password to ssh (it holds no secret itself). Ubuntu and Debian do not let programs run from /run."""
+    for d in ("/usr/local/over-panel", "/usr/local/bin", "/root", SSH_DIR):
+        ask = os.path.join(d, ".op-askpass")
+        try:
+            with open(ask, "w") as f:
+                f.write("#!/bin/sh\nprintf '%s\\n' \"$OP_SSH_PASS\"\n")
+            os.chmod(ask, 0o700)
+            if subprocess.run([ask], env={"OP_SSH_PASS": "ok", "PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=5).stdout.strip() == "ok":
+                return ask
+        except (OSError, subprocess.SubprocessError):
+            continue
+    raise StepError("script", "No folder on this server lets a program run")
+
+
 def ssh_open(srv, tries=4):
     """One login for the whole job: every later command goes through this open connection.
     Lines to Iran often drop the first attempts, so a drop or silence is tried again; a wrong password is not."""
@@ -231,10 +246,7 @@ def ssh_open(srv, tries=4):
     password = str(srv.get("pass", "") or "")
     cmd = ["ssh"] + opts + ["-o", "ControlMaster=yes", "-o", "ControlPersist=900"]
     if password:
-        ask = os.path.join(SSH_DIR, "ask")
-        with open(ask, "w") as f:
-            f.write("#!/bin/sh\nprintf '%s\\n' \"$OP_SSH_PASS\"\n")
-        os.chmod(ask, 0o700)
+        ask = _askpass()
         env.update({"SSH_ASKPASS": ask, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": env.get("DISPLAY") or ":0", "OP_SSH_PASS": password})
         cmd += ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive"]
     else:
@@ -398,6 +410,21 @@ def get_panel_inbound_ports():
     return ports
 
 
+def guard_of(tid, kv):
+    """What the guard of Over-Tun (server abroad) knows about the ways of this tunnel; None without it."""
+    if kv.get("ROLE") != "kharej" or not os.path.isfile("/usr/local/bin/overtun-guard.py"):
+        return None
+    base = "raw" if kv.get("TRANSPORT") == "faketcp" else kv.get("TRANSPORT", "")
+    st = (load_json("/run/overtun-guard/state.json", {}) or {}).get(tid) or {}
+    moves = [[h.get("t"), h.get("from"), h.get("to"), h.get("why")] for h in load_json("/etc/overtun/guard.json", []) or [] if h.get("id") == tid][:3]
+    return {"auto": kv.get("AUTOSWITCH") != "n", "base": base, "now": kv.get("PATHNOW") or base, "state": st.get("state", ""), "ways": st.get("ways") or [], "tested": st.get("tested") or 0, "moves": moves}
+
+
+def backup_port(frp):
+    m = re.search(r'^auth\.token = "([^"]+)"', frp, re.M)
+    return 20000 + int(hashlib.sha256(("overtun-backup:" + m.group(1)).encode()).hexdigest()[:7], 16) % 12000 if m else 0
+
+
 def list_local_overtun():
     tunnels = []
     if not os.path.isdir("/etc/overtun"):
@@ -427,11 +454,12 @@ def list_local_overtun():
         if kv.get("TRANSPORT", "") == "faketcp":
             raw_st = subprocess.run(["systemctl", "is-active", rawsvc], capture_output=True, text=True).stdout.strip()
         frp_path = os.path.join(path, "frp.toml")
-        mux_on = True
+        frp = ""
         try:
-            mux_on = "transport.tcpMux = false" not in open(frp_path, "r", encoding="utf-8", errors="ignore").read()
+            frp = open(frp_path, "r", encoding="utf-8", errors="ignore").read()
         except OSError:
             pass
+        mux_on = "transport.tcpMux = false" not in frp
         tunnels.append({
             "id": tid,
             "name": kv.get("NAME") or tid,
@@ -443,6 +471,8 @@ def list_local_overtun():
             "rawsvc": rawsvc if kv.get("TRANSPORT", "") == "faketcp" else "",
             "rawActive": raw_st == "active",
             "mux": mux_on,
+            "guard": guard_of(tid, kv),
+            "bport": backup_port(frp) if kv.get("TRANSPORT") != "stealth" else 0,
             "tport": kv.get("TPORT", ""),
             "ports": kv.get("PORTS", ""),
             "sni": kv.get("SNI", ""),
@@ -567,15 +597,15 @@ def run_benchmark(payload):
         reason_en = f"Detected {loss_pct:.0f}% packet loss between Iran and Kharej: QUIC over UDP recovers from lossy lines faster than TCP."
         reason_fa = f"پکت‌لاس {loss_pct:.0f}% بین ایران و خارج تشخیص داده شد: پروتکل QUIC روی خطوط پرنوسان پایداری و سرعت بهتری نسبت به TCP دارد."
     elif (not icmp_blocked) and loss_pct <= 1.0 and jitter_ms <= 8.0 and 0 < eff_ping <= 95.0:
-        best_transport = "wss"
+        best_transport = "tls"
         best_cert = "le" if (domain and domain_matches_iran and p80_ok) else "self"
-        reason_en = f"Clean low-latency route ({eff_ping} ms, {loss_pct:.0f}% loss): WSS with tcpMux=false & low parallel sockets delivers HTTPS-like stealth with zero HoL blocking."
-        reason_fa = f"مسیر تمیز و کم‌پینگ ({eff_ping}ms، پکت‌لاس {loss_pct:.0f}%): حالت WSS با tcpMux=false و سوکت موازی کم، هم شبیه HTTPS است و هم فریز دسته‌جمعی ندارد."
+        reason_en = f"Clean low-latency route ({eff_ping} ms, {loss_pct:.0f}% loss): TLS looks like an ordinary HTTPS connection and has the lowest latency. If it is cut, the server abroad moves the tunnel to another way by itself."
+        reason_fa = f"مسیر تمیز و کم‌پینگ ({eff_ping}ms، پکت‌لاس {loss_pct:.0f}%): روش TLS روی خط مثل یک اتصال معمولی HTTPS است و کمترین تأخیر را دارد. اگر قطع شود، سرور خارج خودش تانل را به راه باز بعدی می‌برد."
     else:
-        best_transport = "wss"
+        best_transport = "tls"
         best_cert = "le" if (domain and domain_matches_iran and p80_ok) else "self"
-        reason_en = "WSS (WebSocket+TLS, tcpMux=false) selected for highest Iran ISP compatibility, BBR+FQ tuning, and zero Head-of-Line blocking."
-        reason_fa = "حالت WSS (با tcpMux=false و بهینه‌سازی BBR+FQ) به‌عنوان پایدارترین و سازگارترین روش برای اینترنت ایران انتخاب شد."
+        reason_en = "TLS looks like an ordinary HTTPS connection on the line. If it is cut, the server abroad moves the tunnel to another way by itself."
+        reason_fa = "روش TLS روی خط مثل یک اتصال معمولی HTTPS دیده می‌شود. اگر قطع شود، سرور خارج خودش تانل را به راه باز بعدی می‌برد."
 
     detected_ports = []
     seen_p = set()
@@ -628,7 +658,7 @@ def run_benchmark(payload):
             "tport": best_port,
             "mode": best_mode,
             "certmode": best_cert,
-            "sni": domain if (domain and domain_matches_iran) else "www.speedtest.net",
+            "sni": domain if (domain and domain_matches_iran) else "www.aparat.com",
             "reasonEn": reason_en,
             "reasonFa": reason_fa,
         },
@@ -870,11 +900,11 @@ def _deploy_ssh(plan):
     if plan.mode == "auto":
         plan.mode = rec["mode"]
     certmode = "le" if (plan.transport == "stealth" or (plan.domain and net["domainMatchesIran"])) else "self"
-    sni = plan.domain or "www.speedtest.net"
+    sni = plan.domain or "www.aparat.com"
     job_log(f"OK: Iran={iran_ip} ({bm['iranSpec']['cores']}c/{bm['iranSpec']['ramMb']}MB) <-> Kharej={kharej_ip} ({bm['kharejSpec']['cores']}c/{bm['kharejSpec']['ramMb']}MB)")
     job_log(f"OK: Route Ping={net['pingAvgMs']}ms | Loss={net['packetLossPct']}% | Selected: {plan.transport.upper()} :{plan.tport} ({plan.mode}, cert={certmode})")
 
-    job_write("running", "upload", 28, "Installing Over-Tun v6.0 Spoof Pro engine on Iran & Kharej servers...")
+    job_write("running", "upload", 28, f"Installing Over-Tun v{detect_overtun_version()} on Iran & Kharej servers...")
     script = find_overtun_script()
     if not script:
         raise StepError("script", "over-tun.sh missing")
@@ -884,7 +914,7 @@ def _deploy_ssh(plan):
         if rc != 0:
             raise StepError("upload", f"Upload to {label} failed: {out.strip()[-160:]}")
         run_remote(srv, "ln -sf /usr/local/bin/over-tun /usr/local/bin/overtun; ln -sf /usr/local/bin/over-tun /usr/local/bin/Over-Tun", timeout=30)
-        job_log(f"OK: Over-Tun v6.0 engine installed on {label}.")
+        job_log(f"OK: Over-Tun v{detect_overtun_version()} installed on {label}.")
 
     job_write("running", "frp", 44, "Ensuring FRP v0.63.0 binary on both servers...")
     ensure_frp_on_both(plan.iran, plan.kharej, bm["iranSpec"]["arch"], bm["kharejSpec"]["arch"])
@@ -970,7 +1000,7 @@ def _deploy_way2(plan, base):
         ssh_open(kharej)
     job_write("running", "prepare", 10, "Preparing the files for the Iran server...")
     if plan.transport == "auto":
-        plan.transport = "wss"
+        plan.transport = "tls"
     script = find_overtun_script()
     if not script:
         raise StepError("script", "over-tun.sh missing")
@@ -1003,7 +1033,7 @@ def _deploy_way2(plan, base):
             os.symlink(path, os.path.join(d, "udp2raw"))
             u2r = f"[ -x /usr/local/bin/udp2raw ] || {{ get udp2raw /root/udp2raw.tar.gz && echo '{U2R_SHA}  /root/udp2raw.tar.gz' | sha256sum -c --quiet || rm -f /root/udp2raw.tar.gz; }}"
     certmode = "le" if plan.transport == "stealth" else "self"
-    sni = plan.domain or "www.speedtest.net"
+    sni = plan.domain or "www.aparat.com"
     want_port, want_mode = plan.tport, plan.mode
     plan.tport, plan.mode = "@@P@@", "@@M@@"
     setup = plan.iran_args("@@N@@", certmode, sni)
@@ -1063,7 +1093,7 @@ def run_deploy_worker(job_payload_path):
     job_beat()
     try:
         plan = Plan(payload)
-        job_log("=== Over-Tun v6.0 setup started ===")
+        job_log(f"=== Over-Tun v{detect_overtun_version()} setup started ===")
         if payload.get("only") == "benchmark":
             job_write("running", "connect", 10, "Connecting to both servers...")
             for srv in (plan.iran, plan.kharej):
@@ -1200,6 +1230,8 @@ def update_overtun_script(payload):
         return {"ok": False, "error": str(e)}
 
     new_ver = detect_overtun_version()
+    if list_local_overtun():      # the tunnels of this server take over what is new
+        run_remote({"isLocal": True}, "/usr/local/bin/over-tun migrate; [ -f /etc/overtun/web.conf ] && /usr/local/bin/over-tun panel-refresh", timeout=180)
     out_lines = [f"[OK] Updated local Over-Tun to v{new_ver} from GitHub ({OVERTUN_GITHUB_RAW})"]
 
     # Also update any saved linked remote servers if credentials are available
@@ -1361,7 +1393,7 @@ def handle_action(payload):
     iran_pass = str(payload.get("iranPass", "") or "")
     kharej_pass = str(payload.get("kharejPass", "") or "")
 
-    # Global v6.0 DPI Spoof Shield & Diagnostics actions (local or remote target)
+    # Global DPI Spoof Shield & Diagnostics actions (local or remote target)
     if act in ("spoof-on", "spoof-off", "spoof-test", "spoof-probe", "spoof-status"):
         srv = {"isLocal": True}
         if isinstance(payload.get("target"), dict) and not payload["target"].get("isLocal") and payload["target"].get("host"):
@@ -1404,13 +1436,17 @@ def handle_action(payload):
             "mux-on": f"/usr/local/bin/over-tun -t {local_tid} mux on",
             "mux-off": f"/usr/local/bin/over-tun -t {local_tid} mux off",
             "spoof-rekey": f"/usr/local/bin/over-tun -t {local_tid} spoof-rekey",
+            "paths": f"/usr/local/bin/over-tun -t {local_tid} paths",
+            "path": f"/usr/local/bin/over-tun -t {local_tid} path {shlex.quote(str(payload.get('way') or 'base'))}",
+            "auto-on": f"/usr/local/bin/over-tun -t {local_tid} auto on",
+            "auto-off": f"/usr/local/bin/over-tun -t {local_tid} auto off",
             "switch-method": f"/usr/local/bin/over-tun -t {local_tid} method {shlex.quote(method_val)}",
             "logs": f"journalctl -u {'overtun' if local_tid == 'main' else 'overtun-' + local_tid} -n 60 --no-pager",
             "raw-logs": f"journalctl -u {raw_svc} -n 60 --no-pager",
         }
         if act not in cmd_map:
             return {"ok": False, "output": "Unknown action"}
-        rc, out = run_remote({"isLocal": True}, cmd_map[act], timeout=45)
+        rc, out = run_remote({"isLocal": True}, cmd_map[act], timeout=110 if act == "paths" else 45)
         return {"ok": rc == 0, "output": out.strip() or "Done"}
 
     links = load_json(LINKS_FILE, [])

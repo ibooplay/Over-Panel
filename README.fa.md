@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/releases/v1.7.4.md"><img src="https://img.shields.io/badge/version-1.7.4-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
+  <a href="docs/releases/v1.7.5.md"><img src="https://img.shields.io/badge/version-1.7.5-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
   <a href="https://github.com/ibooplay/Over-Panel/releases"><img src="https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&label=downloads&labelColor=1b1d22&color=d6a63a" alt="دانلودها"></a>
   <a href="https://github.com/ibooplay/Over-Panel/stargazers"><img src="https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&label=stars&labelColor=1b1d22&color=d6a63a" alt="ستاره‌ها"></a>
   <a href="https://t.me/OveralTeam"><img src="https://img.shields.io/badge/telegram-OveralTeam-d6a63a?style=flat-square&labelColor=1b1d22&logo=telegram&logoColor=white" alt="کانال تلگرام"></a>
@@ -106,12 +106,13 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 | **کلاینت‌ها** | محدودیت حجم، روز و دستگاه، شروع از اولین اتصال، گروه‌بندی، کارهای گروهی، سابقه‌ی اتصال با دستگاه و آی‌پی، صفحه‌ی اشتراک با برند خودتان و QR |
 | **نمایندگان** | پنل و آدرس اختصاصی، سهمیه و اعتبار، ورود دومرحله‌ای، ظاهر دلخواه صفحه‌ی اشتراک، API برای ربات خودشان |
 | **ربات فروش** | فروش و تمدید در تلگرام با کارت به کارت، کیف پول یا درگاه، همراه مینی‌اپ، نماینده، تخفیف، تیکت و بک‌آپ. با سرورهای 3x-ui، مرزبان و پاسارگاد هم کار می‌کند |
-| **تانل** | Over-Tun برای گیم و مسیر ایران به خارج، فایل مستقیم WireGuard و AmneziaWG، آدرس جدا برای هر ورودی |
+| **تانل** | Over-Tun برای گیم و مسیر ایران به خارج که هنگام قطعی خودش راهش را عوض می‌کند، فایل مستقیم WireGuard و AmneziaWG، آدرس جدا برای هر ورودی |
 | **دامنه و SSL** | دامنه‌ی جدا برای پنل، نمایندگی، اشتراک و ربات، با گواهی رایگان که خودش تمدید می‌شود |
 | **پایداری و امنیت** | ورودی خراب خاموش می‌شود و Xray روشن می‌ماند، محدودیت IP سازگار با تانل، آدرس خصوصی برای هر پنل |
 
 ## تازه‌های ۱.۷
 
+- **تانل ضد قطعی (۱.۷.۵):** وقتی راه سرور ایران قطع شود، تانل در حدود یک دقیقه خودش به راه دیگری می‌رود: TLS، TLS روی پورت دوم، WSS یا QUIC.
 - **پروکسی تلگرام (۱.۷.۴):** ساخت در چند ثانیه، با کانال خودتان بالای گفتگوهای کاربران، محدودیت جدا برای هر پروکسی، همه روی یک پورت و با تست از ایران. روش کار در [راهنما](docs/guide.fa.md#پروکسی-تلگرام) آمده است.
 - **تون‌پیز (۱.۷.۴):** درگاه تازه‌ی ربات فروش که برای فروشگاه‌های تأییدشده شماره کارت را داخل خود ربات نشان می‌دهد.
 - **همه‌ی کلاینت‌ها در یک فهرست (۱.۷.۲):** بدون باز کردن ورودی. برچسب کوچک هر کلاینت می‌گوید از کدام ورودی استفاده می‌کند و موقع ساخت کاربر فقط ورودی‌ها را تیک می‌زنید.
@@ -124,7 +125,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 - **ربات فروش:** پلن وایرگارد، پلن اختصاصی و تغییر پروتکل دوباره کار می‌کنند.
 - **ظاهر قدیمی** روی اینترنت ضعیف برنمی‌گردد و تعداد کلاینت‌ها دو برابر نشان داده نمی‌شود.
 
-فهرست کامل در یادداشت نسخه‌های [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
+فهرست کامل در یادداشت نسخه‌های [۱.۷.۵](docs/releases/v1.7.5.md)، [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
 
 ## اتصال ربات نماینده
 

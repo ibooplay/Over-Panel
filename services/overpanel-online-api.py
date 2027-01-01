@@ -310,7 +310,7 @@ def badge_version():
         build = int(os.path.getmtime(JS_PATH))
     except OSError:
         build = 0
-    return f"v{ver or '1.7.4'}-{build}"
+    return f"v{ver or '1.7.5'}-{build}"
 
 
 # one line for every app that fetches its subscription: overpanel-sessions.py takes the name of the device from it
