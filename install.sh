@@ -605,16 +605,16 @@ _op_get(){
 }
 _op_get "panel/ov_online_badge.js" "${OP_DIR}/ov_online_badge.js" "op-resc" 100000
 _op_get "panel/reseller_portal.html" "${OP_DIR}/reseller_portal.html" "opr_" 100000
-_op_get "panel/sub_page.html" "${OP_DIR}/sub_page.html" "op-devices" 100000
+_op_get "panel/sub_page.html" "${OP_DIR}/sub_page.html" "wgKey" 100000
 _op_get "panel/openapi.json" "${OP_DIR}/dist/openapi.json" '"openapi"' 50000
 cp -f "${OP_DIR}/dist/openapi.json" "${OP_DIR}/openapi.json" 2>/dev/null || true
-_op_get "services/overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "portal_client_sessions" 50000
+_op_get "services/overpanel-reseller.py" "${OP_DIR}/overpanel-reseller.py" "def share_address" 50000
 _op_get "services/overpanel-domains.py" "${OP_DIR}/overpanel-domains.py" "def bot_site" 10000
 _op_get "services/overpanel-iplimit.py" "${OP_DIR}/overpanel-iplimit.py" "UNTIL_ADMIN" 10000
 _op_get "services/overpanel-sessions.py" "${OP_DIR}/overpanel-sessions.py" "def report" 10000
 _op_get "services/overtun-orchestrator.py" "${OP_DIR}/overtun-orchestrator.py" "def _askpass" 30000
 _op_get "services/overpanel-salesbot.py" "${OP_DIR}/overpanel-salesbot.py" "refresh </dev/null" 30000
-_op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "kit-cdn" 20000
+_op_get "services/overpanel-online-api.py" "${OP_DIR}/overpanel-online-api.py" "def wg_address" 20000
 _op_get "services/overpanel-tgproxy.py" "${OP_DIR}/overpanel-tgproxy.py" "def ports" 10000
 _op_get "services/overpanel-online-api.service" "${OP_DIR}/overpanel-online-api.service" "overpanel-online-api.py" 50
 _op_get "services/overpanel-direct.py" "${OP_DIR}/overpanel-direct.py" "def kit_cdn" 10000
@@ -669,13 +669,13 @@ systemctl enable over-panel overpanel-online-api.service overpanel-reseller-sync
 systemctl restart overpanel-online-api.service >/dev/null 2>&1 || true
 sleep 2
 if [[ -f /etc/nginx/conf.d/overpanel-online-badge.conf ]]; then
-  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.6}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
+  sed -i 's|/__ov_badge\.js?v=[^"]*|/__ov_badge.js?v='"${LATEST_TAG:-v1.7.7}-${OP_BUST}"'|g' /etc/nginx/conf.d/overpanel-online-badge.conf 2>/dev/null || true
   nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
 fi
 python3 "${OP_DIR}/overpanel-domains.py" refresh </dev/null >/dev/null 2>&1 || true
 [[ -f /etc/overal/config.php ]] && python3 "${OP_DIR}/overpanel-salesbot.py" private-panel </dev/null >/dev/null 2>&1 || true
 systemctl restart over-panel >/dev/null 2>&1 || true
-echo "${LATEST_TAG:-v1.7.6}" > "${OP_DIR}/VERSION" 2>/dev/null || true
+echo "${LATEST_TAG:-v1.7.7}" > "${OP_DIR}/VERSION" 2>/dev/null || true
 # === OP_V140_FULL_SYNC_END ===
 CACHE_VER="${LATEST_TAG}-$(date +%s)"
 if [[ -f /usr/local/bin/overpanel-online-api.py ]]; then

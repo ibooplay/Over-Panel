@@ -467,9 +467,41 @@ def curve25519_public_key(b64_priv):
         return ""
 
 
-def get_inbound_ext_proxies(inb_row):
+def panel_host_rows(iid):
+    """Rows that the panel itself keeps for the addresses of an inbound: [(address, port, remark, security)], the ones in use and in its order.
+    None without any row."""
+    con = connect_panel_db(readonly=True)
+    if not con:
+        return None
     try:
+        rows = con.execute("SELECT address, port, remark, security, COALESCE(is_disabled, 0) FROM hosts WHERE inbound_id = ? ORDER BY sort_order, id", (int(iid),)).fetchall()
+    except (sqlite3.Error, ValueError):
+        return None      # a panel without this table
+    finally:
+        con.close()
+    return [tuple(r)[:4] for r in rows if not r[4]] if rows else None
+
+
+def share_address(inb_row):
+    """The address that the owner typed into the inbound itself: "share address", or the one it listens on."""
+    keys = inb_row.keys()
+    how = str(inb_row["share_addr_strategy"] or "").strip().lower() if "share_addr_strategy" in keys else ""
+    addr = str(inb_row["share_addr"] or "").strip() if how == "custom" and "share_addr" in keys else str(inb_row["listen"] or "").strip() if how == "listen" and "listen" in keys else ""
+    return "" if addr in ("", "0.0.0.0", "::", "*", "127.0.0.1", "::1", "localhost") or addr.startswith(("/", "@")) else addr.strip("[]")
+
+
+def get_inbound_ext_proxies(inb_row):
+    """Addresses that the configs of an inbound show instead of the server's own, the same ones that the panel puts into its links."""
+    share = ""
+    try:
+        share = share_address(inb_row)
         iid = str(inb_row["id"]) if "id" in inb_row.keys() else ""
+        if iid and is_wireguard_proto(str(inb_row["protocol"] or "").lower()):
+            rows = panel_host_rows(iid)
+            if rows is not None:
+                own = [{"dest": str(a or "").strip() or share, "port": int(p or 0) or int(inb_row["port"] or 0), "remark": str(r or ""), "forceTls": "same"} for a, p, r, _ in rows]
+                own = [e for e in own if e["dest"]]
+                return own or ([{"dest": share, "port": int(inb_row["port"] or 0), "remark": "", "share": True}] if share else [])
         if iid:
             wg_ep_file = "/etc/over-panel/wg_extproxy.json"
             if os.path.isfile(wg_ep_file):
@@ -479,8 +511,11 @@ def get_inbound_ext_proxies(inb_row):
                     return [e for e in weps if isinstance(e, dict) and str(e.get("dest") or "").strip()]
         ss = safe_json_loads(inb_row["stream_settings"], {})
         eps = ss.get("externalProxy") if isinstance(ss, dict) else None
-        if isinstance(eps, list):
-            return [e for e in eps if isinstance(e, dict) and str(e.get("dest") or "").strip()]
+        eps = [e for e in eps if isinstance(e, dict) and str(e.get("dest") or "").strip()] if isinstance(eps, list) else []
+        if eps:
+            return eps
+        if share:
+            return [{"dest": share, "port": int(inb_row["port"] or 0), "remark": "", "share": True}]
     except Exception:
         pass
     return []
@@ -512,7 +547,9 @@ def build_wireguard_conf(inb_row, cl_obj, host, peer_idx=0, port_override=0):
         addr += "/32"
     mtu_raw = int(inb_set.get("mtu") or 0)
     base_mtu = mtu_raw if 1200 <= mtu_raw <= 1500 else 1280
-    mtu = min(base_mtu, 1200) if eps else min(base_mtu, 1280)
+    mtu = min(base_mtu, 1200) if eps and not eps[0].get("share") else min(base_mtu, 1280)
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
     keepalive = int(cl_obj.get("keepAlive") or 12) or 12
 
     lines = [
@@ -1895,6 +1932,8 @@ def sub_extras_lookup(sub_id, req_host=""):
                     eff_host = str(ep_item.get("dest") or host).strip() if ep_item else host
                     eff_port = int(ep_item.get("port") or port) if ep_item else port
                     eff_rem = str(ep_item.get("remark") or remark).strip() if ep_item else remark
+                    if ":" in eff_host and not eff_host.startswith("["):
+                        eff_host = f"[{eff_host}]"
                     tag = f"{eff_rem}-{c_em}" if (c_em and eff_rem.lower() not in c_em.lower()) else (c_em or eff_rem)
                     uri = build_client_uri(row, cl, eff_host, idx, ext_override=ep_item)
                     rec = {
@@ -1909,8 +1948,8 @@ def sub_extras_lookup(sub_id, req_host=""):
                         rec["isWg"] = True
                         rec["proto"] = "AMNEZIAWG" if proto in ("amneziawg", "awg") else "WIREGUARD"
                         rec["net"] = "UDP"
-                        rec["mtu"] = int(inb_set.get("mtu") or 1280) or 1280
                         rec["confText"] = build_wireguard_conf(row, cl, eff_host, idx, port_override=eff_port)
+                        rec["mtu"] = int((re.search(r"^MTU = (\d+)", rec["confText"], re.M) or [0, 1280])[1])
                         safe_fn = re.sub(r"[^A-Za-z0-9._-]+", "_", tag).strip("_")[:40] or f"wireguard_{eff_port}"
                         rec["fileName"] = safe_fn + ".conf"
                     elif proto in ("socks", "socks5"):

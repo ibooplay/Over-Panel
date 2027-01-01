@@ -244,6 +244,33 @@ def make_wg_sub_id(iid, pk, pname, native_sid=""):
     return hashlib.sha256(f"{iid}:{pk}:{pname}:ovwgsub".encode("utf-8")).hexdigest()[:16]
 
 
+def wg_address(con, iid, port, host):
+    """host:port that the configs of a WireGuard inbound show: the host list of the panel, then the tunnel address of our window, then the
+    share address of the inbound, as the panel itself does it; otherwise this server."""
+    try:
+        rows = con.execute("SELECT address, port FROM hosts WHERE inbound_id = ? AND COALESCE(is_disabled, 0) = 0 ORDER BY sort_order, id", (int(iid),)).fetchall()
+        for a, p in rows:
+            if str(a or "").strip():
+                return str(a).strip().strip("[]"), str(int(p or 0) or port)
+    except (sqlite3.Error, ValueError):
+        pass
+    try:
+        with open("/etc/over-panel/wg_extproxy.json", encoding="utf-8") as f:
+            for e in json.load(f).get(str(iid)) or []:
+                if str(e.get("dest") or "").strip():
+                    return str(e["dest"]).strip().strip("[]"), str(int(e.get("port") or 0) or port)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        how, addr, listen = con.execute("SELECT share_addr_strategy, share_addr, listen FROM inbounds WHERE id = ?", (int(iid),)).fetchone()
+        addr = str((addr if how == "custom" else listen if how == "listen" else "") or "").strip().strip("[]")
+        if addr and addr not in ("0.0.0.0", "::", "*", "127.0.0.1", "::1", "localhost") and addr[0] not in "/@":
+            return addr, str(port)
+    except (sqlite3.Error, TypeError):
+        pass
+    return host, str(port)
+
+
 def refresh_wg_sub_map(cfg=None):
     """Build deterministic subId entries for all WireGuard peers so Nginx routes <subPath><subId> seamlessly."""
     if not os.path.isfile(DB_PATH):
@@ -258,6 +285,7 @@ def refresh_wg_sub_map(cfg=None):
             "SELECT id, port, remark, up, down, total, expiry_time, settings, enable "
             "FROM inbounds WHERE lower(protocol)='wireguard'"
         ).fetchall()
+        where = {r[0]: wg_address(con, r[0], r[1], pub_ip) for r in rows}
     finally:
         con.close()
 
@@ -271,6 +299,8 @@ def refresh_wg_sub_map(cfg=None):
         peers = sobj.get("peers") if isinstance(sobj.get("peers"), list) else []
         srv_pub = derive_wg_pubkey(str(sobj.get("secretKey") or ""))
         mtu = int(sobj.get("mtu") or 1280)
+        host, hport = where[iid]
+        host = f"[{host}]" if ":" in host else host
         for idx, peer in enumerate(peers, start=1):
             if not isinstance(peer, dict):
                 continue
@@ -287,8 +317,9 @@ def refresh_wg_sub_map(cfg=None):
                 "enable": bool(enable),
                 "total": int(total or 0),
                 "expiry": int(exp or 0),
-                "conf": build_wg_conf(rem, pname, peer, srv_pub, pub_ip, p, mtu),
-                "uri": build_wg_uri(rem, pname, peer, srv_pub, pub_ip, p, mtu),
+                "host": f"{host}:{hport}",
+                "conf": build_wg_conf(rem, pname, peer, srv_pub, host, hport, mtu),
+                "uri": build_wg_uri(rem, pname, peer, srv_pub, host, hport, mtu),
             }
 
     with WG_LOCK:
@@ -310,7 +341,7 @@ def badge_version():
         build = int(os.path.getmtime(JS_PATH))
     except OSError:
         build = 0
-    return f"v{ver or '1.7.6'}-{build}"
+    return f"v{ver or '1.7.7'}-{build}"
 
 
 # one line for every app that fetches its subscription: overpanel-sessions.py takes the name of the device from it
@@ -1402,7 +1433,7 @@ def render_wg_sub_html(entry, sub_url, up_b, down_b, is_on):
         "proto": "WIREGUARD",
         "net": "UDP",
         "sec": "WG",
-        "host": f"{pub_ip}:{entry['port']}",
+        "host": entry["host"],
         "remark": f"{entry['remark']}-{entry['pname']}",
         "raw": entry["uri"],
     }]

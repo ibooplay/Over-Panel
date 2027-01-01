@@ -2,6 +2,12 @@
 
 All notable changes to **Over-Panel** are documented in this file.
 
+## [v1.7.7] - 2027-01-02
+- **WireGuard on the subscription page:** when an inbound shows the address of a tunnel, the .conf file, the copied text and the QR code still carried the address of the server itself, although the page showed the tunnel. All of them carry the tunnel address now. Users who fetched a file before have to fetch it once more.
+- With several tunnel addresses on one WireGuard inbound, every address gets its own file, and its name says which tunnel it is.
+- A WireGuard inbound on port 443 no longer loses its port in the file.
+- The reseller portal uses the same address as the panel.
+
 ## [v1.7.6] - 2027-01-02
 - **Backup ways for the direct connection**, on the page Direct connection: one press gives every user up to three TCP configs beside the others, each with its own port, site name and look. When one is closed, the next connects.
 - **A real test from Iran:** servers in Iran open the port and then start TLS with it. An open port alone says little, because many lines cut the connection at the first TLS packet.

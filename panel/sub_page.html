@@ -915,7 +915,7 @@ window.__opConnDemo = function () {
       var cleanUri = uri.replace(/^(wireguard|wg|amneziawg|awg):\/\//i, "https://");
       var u = new URL(cleanUri);
       var priv = decodeURIComponent(u.username || "");
-      var host = u.hostname + (u.port ? ":" + u.port : "");
+      var at = /@(\[[^\]]+\]|[^:\/?#@]+):(\d+)/.exec(uri), host = at ? at[1] + ":" + at[2] : u.hostname + (u.port ? ":" + u.port : "");   /* URL drops the port 443 */
       out.host = host;
       var qp = u.searchParams;
       var addr = qp.get("address") || qp.get("ip") || "10.0.0.2/32";
@@ -953,6 +953,8 @@ window.__opConnDemo = function () {
     } catch (e) {}
     return out;
   }
+
+  function wgKey(conf) { var m = /^\s*PrivateKey\s*=\s*(\S+)/m.exec(String(conf || "")); return m ? m[1] : ""; }
 
   function parseConfigUri(uri) {
     var item = {
@@ -1294,7 +1296,15 @@ window.__opConnDemo = function () {
       var exRem = String(ex.remark || "Config");
       var exPort = exHost.indexOf(":") !== -1 ? exHost.split(":").pop() : "";
       if (!ex.isWg && !ex.tgSocks && /^(127\.0\.0\.1|localhost)(:|$)/i.test(exHost) && configs.length > 0) return;
-      var existingIdx = configs.findIndex(function(c) {
+      var existingIdx = -1, mine = function() { return false; };
+      if (ex.isWg && ex.confText) {   /* the key tells which link of the panel this file belongs to; with several addresses, the address too */
+        var key = wgKey(ex.confText); mine = function(c) { return c.isWg && key && wgKey(c.confText) === key; };
+        existingIdx = configs.findIndex(function(c) { return !c.exDone && mine(c) && c.host === exHost; });
+        if (existingIdx < 0) existingIdx = configs.findIndex(function(c) { return !c.exDone && mine(c); });
+        if (existingIdx < 0 && configs.some(mine)) return;
+      }
+      if (existingIdx < 0) existingIdx = configs.findIndex(function(c) {
+        if (c.exDone) return false;
         var cPort = (c.host && c.host.indexOf(":") !== -1) ? c.host.split(":").pop() : "";
         if (ex.isWg && c.isWg && ((c.host && exHost && c.host === exHost) || (exPort && cPort && exPort === cPort))) return true;
         if (c.raw && ex.raw && c.raw === ex.raw) return true;
@@ -1305,7 +1315,11 @@ window.__opConnDemo = function () {
       if (existingIdx >= 0) {
         if (ex.isWg && ex.confText) {
           configs[existingIdx].isWg = true;
-          configs[existingIdx].confText = String(ex.confText);
+          /* the address in the link of the panel is the one the owner has set (his tunnel): file, copy and QR all carry it */
+          var own = configs[existingIdx].host;
+          configs[existingIdx].confText = String(ex.confText).replace(/^(Endpoint\s*=\s*).*$/m, function(l, k) { return own ? k + own : l; });
+          configs[existingIdx].exDone = true;
+          if (configs.filter(mine).length > 1) configs[existingIdx].remark = exRem;   /* several addresses: the name says which tunnel it is */
           configs[existingIdx].fileName = String(ex.fileName || sanitizeConfName(exRem, "wireguard"));
           if (ex.mtu) configs[existingIdx].mtu = Number(ex.mtu);
         }

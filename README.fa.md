@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/releases/v1.7.6.md"><img src="https://img.shields.io/badge/version-1.7.6-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
+  <a href="docs/releases/v1.7.7.md"><img src="https://img.shields.io/badge/version-1.7.7-d6a63a?style=flat-square&labelColor=1b1d22" alt="آخرین نسخه"></a>
   <a href="https://github.com/ibooplay/Over-Panel/releases"><img src="https://img.shields.io/github/downloads/ibooplay/Over-Panel/total?style=flat-square&label=downloads&labelColor=1b1d22&color=d6a63a" alt="دانلودها"></a>
   <a href="https://github.com/ibooplay/Over-Panel/stargazers"><img src="https://img.shields.io/github/stars/ibooplay/Over-Panel?style=flat-square&label=stars&labelColor=1b1d22&color=d6a63a" alt="ستاره‌ها"></a>
   <a href="https://t.me/OveralTeam"><img src="https://img.shields.io/badge/telegram-OveralTeam-d6a63a?style=flat-square&labelColor=1b1d22&logo=telegram&logoColor=white" alt="کانال تلگرام"></a>
@@ -126,7 +126,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/ibooplay/Over-Panel/main/updat
 - **ربات فروش:** پلن وایرگارد، پلن اختصاصی و تغییر پروتکل دوباره کار می‌کنند.
 - **ظاهر قدیمی** روی اینترنت ضعیف برنمی‌گردد و تعداد کلاینت‌ها دو برابر نشان داده نمی‌شود.
 
-فهرست کامل در یادداشت نسخه‌های [۱.۷.۶](docs/releases/v1.7.6.md)، [۱.۷.۵](docs/releases/v1.7.5.md)، [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
+فهرست کامل در یادداشت نسخه‌های [۱.۷.۷](docs/releases/v1.7.7.md)، [۱.۷.۶](docs/releases/v1.7.6.md)، [۱.۷.۵](docs/releases/v1.7.5.md)، [۱.۷.۴](docs/releases/v1.7.4.md)، [۱.۷.۲](docs/releases/v1.7.2.md)، [۱.۷.۱](docs/releases/v1.7.1.md) و [۱.۷.۰](docs/releases/v1.7.0.md) است.
 
 ## اتصال ربات نماینده
 
