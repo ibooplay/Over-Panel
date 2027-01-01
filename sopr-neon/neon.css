@@ -1,0 +1,27 @@
+html[data-sopr] body {
+ background:radial-gradient(ellipse at 70% -15%,#351368,transparent 35%),#080916!important;
+ color:#f6f5ff!important;
+ --m-text:#f6f5ff!important;--m-amber:#d279ff!important;
+}
+html[data-sopr] #app :is(.ant-layout,main.ant-layout-content,.ant-menu){background:transparent!important}
+html[data-sopr] #app .ant-layout-sider{
+ background:radial-gradient(ellipse at 0 95%,#103650,transparent 26%),linear-gradient(155deg,#0d0e20 72%,#29134a 84%,#0d0e20 85%)!important;
+ border-inline-end:1px solid #624293!important
+}
+html[data-sopr] #app .ant-layout-sider .ant-layout-sider-children::before{
+ content:"SOPR PANEL";display:block;padding:18px 4px;text-align:center;font:bold 20px system-ui;letter-spacing:1px;color:#e5b3ff;text-shadow:0 0 16px #a636ff
+}
+html[data-sopr] #app :is(.ant-menu-item,.ant-menu-submenu-title,.ant-card-head-title,.ant-statistic-content){color:#f6f5ff!important}
+html[data-sopr] #app :is(.ant-menu-item-selected,.op-view-btn.is-active){
+ background:linear-gradient(110deg,#5d1d99,#2b1b50)!important;box-shadow:inset 0 0 0 1px #cf5cff,0 0 16px #9027dd55!important;border-radius:11px!important
+}
+html[data-sopr] #app :is(.ant-card,.ov-tile,.op-ot-kpi){
+ background:linear-gradient(145deg,#19172d,#0e1020)!important;color:#f6f5ff!important;
+ border:1px solid #514071!important;border-radius:15px!important
+}
+html[data-sopr] #app :is(.ov-tile,.op-ot-kpi,.summary-card .ant-statistic):not([data-hot]){
+ --c:#d15aff!important;border-bottom:4px solid var(--c)!important;box-shadow:0 9px 22px -14px var(--c)!important
+}
+html[data-sopr] #app :is(.ov-tile,.op-ot-kpi,.summary-card .ant-statistic):nth-child(even):not([data-hot]){--c:#1ae5f5!important}
+html[data-sopr] #app .ant-statistic-title{color:#d2d3ee!important}
+html[data-sopr] #app .ant-btn-primary:not(:disabled):not(.ant-btn-dangerous){background:#502080!important;border-color:#ce65fc!important;color:white!important}

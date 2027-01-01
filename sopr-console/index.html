@@ -1,0 +1,51 @@
+<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SOPR PANEL</title>
+<style>
+*{box-sizing:border-box}body{--bg:#090917;--card:#111224;--ink:#f4f3ff;--edge:#39365b;--a:#c765ff;--b:#16dfed;margin:auto;max-width:1450px;padding:3vw;background:radial-gradient(ellipse at 70% 0,#802aec26,transparent 35%),var(--bg);color:var(--ink);font:16px/1.8 Vazirmatn,Tahoma,sans-serif}
+body.light{--bg:#eef3ff;--ink:#14162b;--card:white;--edge:#bbc5de;--b:#007582}
+header,nav,form,.grid{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}strong{font:bold 26px system-ui;color:var(--a)}input,button,section,article{background:var(--card);color:inherit;border:1px solid var(--edge);border-radius:13px;padding:12px;font:inherit;max-width:100%}button{cursor:pointer}button.active,button:hover{border-color:var(--a);box-shadow:0 0 16px #ab42ff36}section{margin:18px 0;padding:20px;overflow:auto}article{flex:1;min-width:145px;border-bottom:3px solid var(--a)}article:nth-child(even){border-color:var(--b)}b{display:block;font:bold 29px system-ui;direction:ltr;text-align:right}table{width:100%;white-space:nowrap;border-collapse:collapse;text-align:right}td,th{padding:10px;border-bottom:1px solid var(--edge)}th,small{color:var(--b)}canvas{width:100%;height:220px}h2{font-size:19px}nav{margin:20px 0}form label{display:grid;font-size:13px}input{width:165px}#msg{color:var(--b)}
+</style>
+<header><strong dir="ltr">◈ SOPR PANEL</strong><input id="q" placeholder="جست‌وجو در جدول‌ها"><button id="theme">روشن / تاریک</button></header>
+<nav><button class="active">نمای کلی</button><button>گیمینگ</button><button>فروش و نمایندگان</button><button>اعلان‌ها</button><button>ظاهر</button></nav>
+<main><div class="grid" id="cards"></div><section><h2>ترافیک میزبان · Mbps</h2><small>دریافت فیروزه‌ای · ارسال بنفش</small><canvas></canvas><div id="stamp"></div></section></main>
+<main hidden><section><h2>مقایسه مسیرها · اتصال TCP</h2><p>زمان میانه و انحراف معیار به میلی‌ثانیه، از سه تلاش برای هر مقصد</p><div id="routes"></div></section><section><h2>سابقه اتصال</h2><div id="log"></div></section></main>
+<main hidden><section><h2>ثبت فروش · تومان</h2><form>
+<label>نماینده<input name="agent" required maxlength="60"></label><label>مبلغ<input name="amount" type="number" min="0" required></label><label>هزینه<input name="cost" type="number" min="0" value="0"></label><label>درصد پورسانت<input name="rate" type="number" min="0" max="100" value="0"></label><label>تخفیف<input name="discount" type="number" min="0" value="0"></label><label>معرف<input name="referral"></label><button>ثبت</button></form></section>
+<section><h2>گزارش ماهانه نمایندگان</h2><div id="reports"></div><h2>گزارش روزانه</h2><div id="daily"></div><h2>آخرین فروش‌ها</h2><div id="sales"></div></section></main>
+<main hidden><section id="events"></section></main>
+<main hidden><section><label>رنگ تأکیدی <input type="color" id="accent" value="#c765ff"></label><label>نام نمایشی <input id="brand" maxlength="32"></label></section></main>
+<p id="msg" role="status"></p>
+<script>
+const $=id=>document.getElementById(id),headers={'X-Key':'__TOKEN__'},all=s=>[...document.querySelectorAll(s)]
+let data
+function appearance(){document.body.classList.toggle('light',localStorage.light==='1');document.body.style.setProperty('--a',localStorage.accent||'#c765ff');document.querySelector('strong').textContent='◈ '+(localStorage.brand||'SOPR PANEL')}
+$('theme').onclick=()=>{localStorage.light=localStorage.light==='1'?'0':'1';appearance();render()}
+for(const k of ['accent','brand']){$(k).value=localStorage[k]||$(k).value;$(k).oninput=()=>{localStorage[k]=$(k).value;appearance()}}
+appearance()
+all('nav button').forEach((b,i)=>b.onclick=()=>{all('main').forEach((m,j)=>m.hidden=j!==i);all('nav button').forEach(n=>n.classList.toggle('active',n===b));render()})
+function table(id,head,rows){const t=document.createElement('table');[head.split('|'),...rows].forEach((row,i)=>{const tr=t.insertRow();row.forEach(v=>{const cell=document.createElement(i?'td':'th');cell.textContent=v??'—';tr.append(cell)})});$(id).replaceChildren(t)}
+const date=t=>new Date(t*1000).toLocaleString('fa-IR')
+function render(){
+if(!data)return
+const h=data.history,r=h.at(-1)?.[1]
+if(r){
+$('cards').replaceChildren()
+for(const [key,val] of [['پردازنده',r.cpu+'%'],['حافظه',r.ram+'%'],['دیسک',r.disk+'%'],['مقصد در دسترس',r.routes.filter(x=>x.ms!=null).length+' / '+r.routes.length]]){let a=document.createElement('article'),b=document.createElement('b');b.textContent=val;a.append(key,b);$('cards').append(a)}
+$('stamp').textContent='آخرین نمونه '+date(h.at(-1)[0])+' · دریافت '+r.bytes_recv+' · ارسال '+r.bytes_sent
+let c=document.querySelector('canvas'),x=c.getContext('2d'),w=c.width=c.clientWidth*2;c.height=440
+let max=Math.max(1,...h.flatMap(([,a])=>[a.bytes_recv,a.bytes_sent]))
+for(let i=0;i<6;i++){x.fillStyle='#8586ae';x.font='22px sans-serif';x.textAlign='left';x.fillText((max*(5-i)/5).toFixed(1),0,26+i*78);x.fillStyle='#8484ae44';x.fillRect(90,20+i*78,w-90,1)}
+for(const k of ['bytes_recv','bytes_sent']){x.beginPath();x.strokeStyle=getComputedStyle(document.body).getPropertyValue(k==='bytes_recv'?'--b':'--a');x.lineWidth=5;h.forEach(([,a],i)=>x.lineTo(90+i*(w-95)/Math.max(1,h.length-1),410-390*a[k]/max));x.stroke()}
+table('routes','مقصد|بازی|کاربر|زمان|انحراف معیار|تلاش ناموفق',[...r.routes].sort((a,b)=>a.failed-b.failed||a.ms-b.ms).map(a=>[a.name,a.game,a.user,a.ms,a.spread,a.failed]))
+table('log','زمان|مقصد|زمان اتصال|ناموفق',h.slice().reverse().flatMap(([t,a])=>a.routes.map(v=>[date(t),v.name,v.ms,v.failed])))
+}
+table('sales','ردیف|روز UTC|نماینده|خالص|هزینه|پورسانت|معرف',data.sales)
+table('reports','ماه UTC|نماینده|فروش|پورسانت|سود',data.reports)
+table('daily','روز UTC|فروش|سود',data.daily)
+table('events','زمان|رویداد',data.events.map(([t,m])=>[date(t),m]))
+filter()}
+function filter(){all('tr').forEach(tr=>tr.hidden=!tr.querySelector('th')&&!tr.textContent.toLowerCase().includes($('q').value.toLowerCase()))}
+$('q').oninput=filter
+async function refresh(){try{const res=await fetch('/state',{headers});data=await res.json();render();$('msg').textContent=''}catch{$('msg').textContent='دریافت اطلاعات ناموفق بود'}}
+document.querySelector('form').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;try{const res=await fetch('/sale',{method:'POST',headers,body:JSON.stringify(Object.fromEntries(new FormData(f)))});if(!res.ok)throw Error();f.reset();await refresh()}catch{$('msg').textContent='ثبت تأیید نشد. فهرست را بررسی کنید.'}finally{b.disabled=false}}
+refresh();setInterval(()=>{if(!document.hidden)refresh()},15000);window.onresize=render
+</script></html>

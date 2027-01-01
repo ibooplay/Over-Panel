@@ -1,0 +1,2 @@
+# SOPR PANEL · Neon Pulse
+Standalone Chrome/Edge theme for the dark admin dashboard. Load this folder unpacked under Extensions → Developer mode. Open the dashboard in dark mode and click the extension to toggle. Reapply after reload. A question mark means the dashboard was not recognized. No server install, tracking, credentials or changes to network settings. Existing branding and navigation remain. Chart data and colors drawn in canvas are controlled by the original panel.

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "SOPR PANEL · Neon Pulse",
+  "version": "1.0",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Toggle SOPR Neon Pulse"
+  },
+  "background": {
+    "service_worker": "toggle.js"
+  }
+}
